@@ -1,0 +1,73 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "HouseworkNativeBase.generated.h"
+
+class UHouseworkWidgetBase;
+
+/**
+ * Native owner for every housework actor.
+ *
+ * The Blueprint child keeps level-facing data (mesh, widget class, labels and IDs),
+ * while this class owns the session, completion, reward and sabotage rules.
+ */
+UCLASS(Blueprintable)
+class LUDENS_DRUNKEN_API AHouseworkNativeBase : public AActor
+{
+    GENERATED_BODY()
+
+public:
+    AHouseworkNativeBase();
+
+    UFUNCTION(BlueprintCallable, Category = "Housework")
+    void StartHouseWork(AActor* Interacter);
+
+    UFUNCTION(BlueprintCallable, Category = "Housework")
+    void LockPlayerForHousework();
+
+    UFUNCTION(BlueprintCallable, Category = "Housework")
+    void HandleHouseworkCompleted();
+
+    UFUNCTION(BlueprintCallable, Category = "Housework")
+    void HandleHouseworkCancelled();
+
+    UFUNCTION(BlueprintCallable, Category = "Housework")
+    void CompleteHousework();
+
+    UFUNCTION(BlueprintCallable, Category = "Housework")
+    void CancelHousework();
+
+    UFUNCTION(BlueprintCallable, Category = "Housework")
+    void EndHouseworkSession();
+
+    UFUNCTION(BlueprintCallable, Category = "Housework")
+    void SabotageHousework();
+
+    UFUNCTION(BlueprintCallable, Category = "Housework")
+    void HandleHouseworkInteract(AActor* Interacter);
+
+    UFUNCTION(BlueprintPure, Category = "Housework")
+    bool CanHouseworkInteract(AActor* Interactor) const;
+
+    UFUNCTION(BlueprintPure, Category = "Housework")
+    FText GetHouseworkInteractionText(AActor* Interactor) const;
+
+    UFUNCTION()
+    void OnRep_Completed();
+
+    UFUNCTION(BlueprintNativeEvent, Category = "Housework")
+    void OnHouseworkCompletedInternal();
+    virtual void OnHouseworkCompletedInternal_Implementation();
+
+    void RegisterActiveWidget(UHouseworkWidgetBase* Widget);
+
+private:
+    bool IsCharacterKind(const AActor* Actor, const TCHAR* BlueprintClassStem) const;
+    void ApplySpeedDelta(APlayerController* Controller, double Delta) const;
+    void RequestOpenHouseworkUI(APlayerController* Controller);
+
+    TWeakObjectPtr<AActor> NativeCurrentInteracter;
+    TWeakObjectPtr<APlayerController> NativeCurrentController;
+    TWeakObjectPtr<UHouseworkWidgetBase> NativeActiveWidget;
+};
