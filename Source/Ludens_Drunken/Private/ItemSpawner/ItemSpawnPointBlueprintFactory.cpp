@@ -59,9 +59,15 @@ static void CreateOrUpdateBlueprint()
 	Defaults->InitialSpawnCount = 3;
 	Defaults->RespawnDelaySeconds = 60.0f;
 	Defaults->SpawnGroup = TEXT("Bottle");
+	Defaults->SpawnHeightAboveMesh = 20.0f;
+	Defaults->SpawnerMeshComponentName = TEXT("SpawnerMesh");
+	Defaults->bDisableSpawnerMeshCollision = true;
 	Defaults->bSpawnOnBeginPlay = true;
 	Defaults->bRespawnWhenItemDestroyed = true;
 	Defaults->bSpawnPointEnabled = true;
+	Defaults->bEnableDebug = true;
+	Defaults->bDrawDebugSpawnLocation = true;
+	Defaults->bPrintDebugToScreen = true;
 
 	Blueprint->MarkPackageDirty();
 	UPackage* Package = Blueprint->GetOutermost();

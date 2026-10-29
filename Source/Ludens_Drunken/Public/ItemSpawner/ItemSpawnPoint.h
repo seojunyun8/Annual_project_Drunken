@@ -6,6 +6,7 @@
 
 class UArrowComponent;
 class USceneComponent;
+class UStaticMeshComponent;
 class AItemSpawnPoint;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
@@ -51,6 +52,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Item Spawner")
 	bool IsOccupied() const { return IsValid(CurrentItem); }
 
+	/**
+	 * Exact transform used when an item is spawned. The location is measured
+	 * from the top surface of SpawnerMesh, not from the actor pivot.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Item Spawner")
+	FTransform GetItemSpawnTransform() const;
+
+	/** One-line runtime state for Blueprint breakpoints and watch windows. */
+	UFUNCTION(BlueprintPure, Category = "Item Spawner|Debug")
+	FString GetDebugState() const;
+
 	/** Fired on the point that received the newly spawned item. */
 	UPROPERTY(BlueprintAssignable, Category = "Item Spawner")
 	FItemSpawnedSignature OnItemSpawned;
@@ -71,6 +83,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner")
 	FName SpawnGroup = TEXT("Bottle");
 
+	/** World-space distance above the marker mesh's top surface. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner", meta = (ClampMin = "0.0", Units = "cm"))
+	float SpawnHeightAboveMesh = 20.0f;
+
+	/** Preferred name of the Blueprint mesh component used as the spawn marker. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner")
+	FName SpawnerMeshComponentName = TEXT("SpawnerMesh");
+
+	/** Marker geometry is visual-only and should not push a spawned bottle away. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner")
+	bool bDisableSpawnerMeshCollision = true;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner")
 	bool bSpawnOnBeginPlay = true;
 
@@ -84,6 +108,21 @@ public:
 	/** -1 uses a different random seed each play; non-negative values are repeatable. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner", AdvancedDisplay)
 	int32 RandomSeed = -1;
+
+	/** Enables detailed LogItemSpawnPoint messages for every lifecycle event. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner|Debug")
+	bool bEnableDebug = true;
+
+	/** Draws the mesh-top-to-spawn offset, spawn sphere, and current state in PIE. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner|Debug")
+	bool bDrawDebugSpawnLocation = true;
+
+	/** Mirrors important debug events to the viewport. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner|Debug")
+	bool bPrintDebugToScreen = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner|Debug", meta = (ClampMin = "0.0", Units = "s"))
+	float DebugDisplayDuration = 10.0f;
 
 protected:
 	virtual void BeginPlay() override;
@@ -118,6 +157,11 @@ private:
 	void HandleRespawnTimerElapsed();
 	AItemSpawnPoint* ResolveCoordinator();
 	AItemSpawnPoint* FindPointHoldingItem(const AActor* Item) const;
+	UStaticMeshComponent* ResolveSpawnerMesh() const;
+	FVector GetSpawnerMeshTopLocation() const;
+	void ValidateGroupConfiguration() const;
+	void DebugEvent(const FString& Message, const FColor& Color = FColor::Cyan) const;
+	void DrawSpawnDebug(const FString& Status, const FColor& Color) const;
 
 	UFUNCTION()
 	void HandleSpawnedItemDestroyed(AActor* DestroyedActor);
