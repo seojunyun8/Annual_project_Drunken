@@ -5,6 +5,7 @@
 #include "HouseworkNativeBase.generated.h"
 
 class UHouseworkWidgetBase;
+class ACharacter;
 
 /**
  * Native owner for every housework actor.
@@ -64,8 +65,17 @@ public:
 
 private:
     bool IsCharacterKind(const AActor* Actor, const TCHAR* BlueprintClassStem) const;
-    void ApplySpeedDelta(APlayerController* Controller, double Delta) const;
+    void ApplySpeedDelta(APlayerController* Controller, double Delta);
     void RequestOpenHouseworkUI(APlayerController* Controller);
+
+    UFUNCTION(Client, Reliable)
+    void ClientApplyHouseworkSpeed(ACharacter* Character, float NewSpeed);
+
+    UFUNCTION(Server, Reliable)
+    void ServerCompleteHousework();
+
+    UFUNCTION(Server, Reliable)
+    void ServerCancelHousework();
 
     TWeakObjectPtr<AActor> NativeCurrentInteracter;
     TWeakObjectPtr<APlayerController> NativeCurrentController;

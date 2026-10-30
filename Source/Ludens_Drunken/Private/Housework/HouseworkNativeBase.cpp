@@ -2,11 +2,15 @@
 
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Housework/HouseworkWidgetBase.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogHouseworkNative, Log, All);
 
 namespace HouseworkNative
 {
@@ -61,6 +65,21 @@ void SetFunctionObjectParameter(UFunction* Function, uint8* Params, const FName 
     }
 }
 
+bool SetFunctionNumberParameter(UFunction* Function, uint8* Params, const FName Name, const double Value)
+{
+    if (FDoubleProperty* Property = Function ? FindFProperty<FDoubleProperty>(Function, Name) : nullptr)
+    {
+        Property->SetPropertyValue_InContainer(Params, Value);
+        return true;
+    }
+    if (FFloatProperty* Property = Function ? FindFProperty<FFloatProperty>(Function, Name) : nullptr)
+    {
+        Property->SetPropertyValue_InContainer(Params, static_cast<float>(Value));
+        return true;
+    }
+    return false;
+}
+
 void InvokeNoArgs(UObject* Target, const FName FunctionName)
 {
     if (UFunction* Function = Target ? Target->FindFunction(FunctionName) : nullptr)
@@ -97,7 +116,7 @@ bool AHouseworkNativeBase::CanHouseworkInteract(AActor* Interactor) const
     }
     if (IsCharacterKind(Interactor, TEXT("BP_DrinkerCharacter")))
     {
-        return bCompleted;
+        return !bCompleted;
     }
     return false;
 }
@@ -113,7 +132,7 @@ FText AHouseworkNativeBase::GetHouseworkInteractionText(AActor* Interactor) cons
 
 void AHouseworkNativeBase::HandleHouseworkInteract(AActor* Interacter)
 {
-    if (CanHouseworkInteract(Interacter) && IsCharacterKind(Interacter, TEXT("BP_BlockerCharacter")))
+    if (!HouseworkNative::GetBool(this, TEXT("Completed")) && CanHouseworkInteract(Interacter))
     {
         StartHouseWork(Interacter);
     }
@@ -138,6 +157,12 @@ void AHouseworkNativeBase::StartHouseWork(AActor* Interacter)
     HouseworkNative::SetObject(this, TEXT("CurrentController"), Controller);
     NativeCurrentInteracter = Interacter;
     NativeCurrentController = Controller;
+    SetOwner(Controller);
+    ForceNetUpdate();
+    UE_LOG(LogHouseworkNative, Display,
+        TEXT("Start %s by %s on %s; owner=%s"),
+        *GetName(), *GetNameSafe(Interacter),
+        HasAuthority() ? TEXT("server") : TEXT("client"), *GetNameSafe(GetOwner()));
     RequestOpenHouseworkUI(Controller);
 }
 
@@ -216,27 +241,76 @@ void AHouseworkNativeBase::HandleHouseworkCancelled()
     CancelHousework();
 }
 
-void AHouseworkNativeBase::ApplySpeedDelta(APlayerController* Controller, const double Delta) const
+void AHouseworkNativeBase::ApplySpeedDelta(APlayerController* Controller, const double Delta)
 {
-    UFunction* Function = Controller ? Controller->FindFunction(TEXT("ApplyHouseworkSpeedDelta")) : nullptr;
-    if (!Function)
+    if (!Controller)
     {
         return;
     }
-    FStructOnScope Parameters(Function);
-    if (FDoubleProperty* DoubleProperty = FindFProperty<FDoubleProperty>(Function, TEXT("Delta")))
+
+    APawn* Pawn = Controller->GetPawn();
+    ACharacter* Character = Cast<ACharacter>(Pawn);
+    UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr;
+    if (!Movement)
     {
-        DoubleProperty->SetPropertyValue_InContainer(Parameters.GetStructMemory(), Delta);
+        UE_LOG(LogHouseworkNative, Warning,
+            TEXT("Speed delta %.1f skipped for %s: no character movement"),
+            Delta, *GetNameSafe(Pawn));
+        return;
     }
-    else if (FFloatProperty* FloatProperty = FindFProperty<FFloatProperty>(Function, TEXT("Delta")))
+
+    const float PreviousSpeed = Movement->MaxWalkSpeed;
+    const float NewSpeed = FMath::Max(600.0f, Movement->MaxWalkSpeed + static_cast<float>(Delta));
+    Movement->MaxWalkSpeed = NewSpeed;
+
+    if (HasAuthority())
     {
-        FloatProperty->SetPropertyValue_InContainer(Parameters.GetStructMemory(), static_cast<float>(Delta));
+        SetOwner(Controller);
+        ClientApplyHouseworkSpeed(Character, NewSpeed);
+
+        // The existing speed widget listens to this Blueprint function. Movement is
+        // applied natively above; this call only keeps the cached/displayed value in sync.
+        if (UFunction* BroadcastFunction = Controller->FindFunction(TEXT("BroadcastBlockerSpeed")))
+        {
+            FStructOnScope Parameters(BroadcastFunction);
+            HouseworkNative::SetFunctionNumberParameter(
+                BroadcastFunction, Parameters.GetStructMemory(), TEXT("NewSpeed"), NewSpeed);
+            Controller->ProcessEvent(BroadcastFunction, Parameters.GetStructMemory());
+        }
     }
-    Controller->ProcessEvent(Function, Parameters.GetStructMemory());
+
+    UE_LOG(LogHouseworkNative, Display,
+        TEXT("Speed %s: %.1f -> %.1f (delta %.1f, authority=%d)"),
+        *GetNameSafe(Character), PreviousSpeed, NewSpeed, Delta, HasAuthority() ? 1 : 0);
+}
+
+void AHouseworkNativeBase::ClientApplyHouseworkSpeed_Implementation(ACharacter* Character, const float NewSpeed)
+{
+    if (!Character)
+    {
+        const APlayerController* OwningController = Cast<APlayerController>(GetOwner());
+        Character = OwningController ? Cast<ACharacter>(OwningController->GetPawn()) : nullptr;
+    }
+
+    if (UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr)
+    {
+        Movement->MaxWalkSpeed = NewSpeed;
+        UE_LOG(LogHouseworkNative, Display,
+            TEXT("Client speed applied to %s: %.1f"), *GetNameSafe(Character), NewSpeed);
+    }
 }
 
 void AHouseworkNativeBase::CompleteHousework()
 {
+    if (!HasAuthority())
+    {
+        UE_LOG(LogHouseworkNative, Display,
+            TEXT("Requesting server completion for %s; owner=%s"),
+            *GetName(), *GetNameSafe(GetOwner()));
+        ServerCompleteHousework();
+        return;
+    }
+
     if (!HouseworkNative::GetBool(this, TEXT("InProgress")))
     {
         return;
@@ -250,15 +324,14 @@ void AHouseworkNativeBase::CompleteHousework()
     {
         Interacter = Cast<AActor>(HouseworkNative::GetObject(this, TEXT("CurrentInteracter")));
     }
-    if (IsCharacterKind(Interacter, TEXT("BP_BlockerCharacter")))
+    APawn* Pawn = Cast<APawn>(Interacter);
+    APlayerController* Controller = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+    if (Controller && Cast<ACharacter>(Pawn))
     {
-        APawn* Pawn = Cast<APawn>(Interacter);
-        APlayerController* Controller = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
-        if (Controller)
-        {
-            HouseworkNative::SetObject(this, TEXT("RewardedBlockerController"), Controller);
-            ApplySpeedDelta(Controller, 60.0);
-        }
+        // The reflected property keeps its legacy name for Blueprint asset compatibility,
+        // but now stores whichever player actually completed this housework.
+        HouseworkNative::SetObject(this, TEXT("RewardedBlockerController"), Controller);
+        ApplySpeedDelta(Controller, 60.0);
     }
 
     ForceNetUpdate();
@@ -266,14 +339,33 @@ void AHouseworkNativeBase::CompleteHousework()
     OnHouseworkCompletedInternal();
 }
 
+void AHouseworkNativeBase::ServerCompleteHousework_Implementation()
+{
+    UE_LOG(LogHouseworkNative, Display,
+        TEXT("Server received completion for %s from owner=%s"),
+        *GetName(), *GetNameSafe(GetOwner()));
+    CompleteHousework();
+}
+
 void AHouseworkNativeBase::CancelHousework()
 {
+    if (!HasAuthority())
+    {
+        ServerCancelHousework();
+        return;
+    }
+
     if (!HouseworkNative::GetBool(this, TEXT("InProgress")))
     {
         return;
     }
     HouseworkNative::SetBool(this, TEXT("InProgress"), false);
     EndHouseworkSession();
+}
+
+void AHouseworkNativeBase::ServerCancelHousework_Implementation()
+{
+    CancelHousework();
 }
 
 void AHouseworkNativeBase::EndHouseworkSession()

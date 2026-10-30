@@ -181,16 +181,14 @@ void UHouseworkWidgetBase::NotifyHouseworkCompleted()
 
 void UHouseworkWidgetBase::NotifyHouseworkCancelled()
 {
-    if (BroadcastBlueprintDelegate(TEXT("OnHouseworkCancelled")))
-    {
-        return;
-    }
-    if (AHouseworkNativeBase* Owner = Cast<AHouseworkNativeBase>(
-        HouseworkWidgetNative::ReadObject(this, TEXT("OwningHousework"))))
+    AHouseworkNativeBase* Owner = Cast<AHouseworkNativeBase>(
+        HouseworkWidgetNative::ReadObject(this, TEXT("OwningHousework")));
+    const bool bHandledByBlueprint = BroadcastBlueprintDelegate(TEXT("OnHouseworkCancelled"));
+    if (Owner)
     {
         Owner->CancelHousework();
     }
-    else
+    else if (!bHandledByBlueprint)
     {
         RemoveFromParent();
     }
@@ -573,8 +571,10 @@ void UHouseworkWidgetBase::CheckLaundryClothInside(UHouseworkClothWidget* Cloth)
     }
     const FVector2D MachineCenter = MachineSlot->GetPosition() + MachineSize * 0.5;
     const FVector2D ClothCenter = ClothSlot->GetPosition() + ClothSize * 0.5;
-    const double Radius = FMath::Max(24.0, FMath::Min(MachineSize.X, MachineSize.Y) * 0.5);
-    if (FVector2D::Distance(MachineCenter, ClothCenter) > Radius)
+    // The original Blueprint used a fixed 200-unit acceptance distance. Using the
+    // rendered machine radius here made the valid drop area vary with DPI/layout.
+    constexpr double LaundryInsertionDistance = 200.0;
+    if (FVector2D::Distance(MachineCenter, ClothCenter) > LaundryInsertionDistance)
     {
         return;
     }
