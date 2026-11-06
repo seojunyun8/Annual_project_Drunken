@@ -4,7 +4,6 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "DrawDebugHelpers.h"
-#include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
@@ -143,7 +142,7 @@ FString AItemSpawnPoint::GetDebugState() const
 		IsValid(GroupCoordinator) ? *GroupCoordinator->GetName() : TEXT("None"));
 }
 
-void AItemSpawnPoint::DebugEvent(const FString& Message, const FColor& Color) const
+void AItemSpawnPoint::DebugEvent(const FString& Message, const FColor&) const
 {
 	if (!bEnableDebug)
 	{
@@ -152,15 +151,6 @@ void AItemSpawnPoint::DebugEvent(const FString& Message, const FColor& Color) co
 
 	const FString FullMessage = FString::Printf(TEXT("[%s] %s"), *GetName(), *Message);
 	UE_LOG(LogItemSpawnPoint, Display, TEXT("%s"), *FullMessage);
-
-	if (bPrintDebugToScreen && GEngine && GetWorld())
-	{
-		GEngine->AddOnScreenDebugMessage(
-			static_cast<uint64>(GetUniqueID()),
-			DebugDisplayDuration,
-			Color,
-			FullMessage);
-	}
 }
 
 void AItemSpawnPoint::DrawSpawnDebug(const FString& Status, const FColor& Color) const

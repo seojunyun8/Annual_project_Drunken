@@ -117,10 +117,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner|Debug")
 	bool bDrawDebugSpawnLocation = true;
 
-	/** Mirrors important debug events to the viewport. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner|Debug")
-	bool bPrintDebugToScreen = true;
-
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner|Debug", meta = (ClampMin = "0.0", Units = "s"))
 	float DebugDisplayDuration = 10.0f;
 

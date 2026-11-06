@@ -67,7 +67,6 @@ static void CreateOrUpdateBlueprint()
 	Defaults->bSpawnPointEnabled = true;
 	Defaults->bEnableDebug = true;
 	Defaults->bDrawDebugSpawnLocation = true;
-	Defaults->bPrintDebugToScreen = true;
 
 	Blueprint->MarkPackageDirty();
 	UPackage* Package = Blueprint->GetOutermost();
