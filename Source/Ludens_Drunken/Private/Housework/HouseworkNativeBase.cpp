@@ -116,7 +116,7 @@ bool AHouseworkNativeBase::CanHouseworkInteract(AActor* Interactor) const
     }
     if (IsCharacterKind(Interactor, TEXT("BP_DrinkerCharacter")))
     {
-        return !bCompleted;
+        return bCompleted;
     }
     return false;
 }
@@ -125,9 +125,13 @@ FText AHouseworkNativeBase::GetHouseworkInteractionText(AActor* Interactor) cons
 {
     if (HouseworkNative::GetBool(this, TEXT("Completed")))
     {
-        return FText::GetEmpty();
+        return IsCharacterKind(Interactor, TEXT("BP_DrinkerCharacter"))
+            ? FText::FromString(TEXT("[F] 2초간 길게 눌러 집안일 망치기"))
+            : FText::GetEmpty();
     }
-    return HouseworkNative::GetText(this, TEXT("InteractionText"));
+    return IsCharacterKind(Interactor, TEXT("BP_BlockerCharacter"))
+        ? HouseworkNative::GetText(this, TEXT("InteractionText"))
+        : FText::GetEmpty();
 }
 
 void AHouseworkNativeBase::HandleHouseworkInteract(AActor* Interacter)
@@ -140,7 +144,10 @@ void AHouseworkNativeBase::HandleHouseworkInteract(AActor* Interacter)
 
 void AHouseworkNativeBase::StartHouseWork(AActor* Interacter)
 {
-    if (!IsValid(Interacter) || HouseworkNative::GetBool(this, TEXT("InProgress")))
+    if (!IsValid(Interacter)
+        || !IsCharacterKind(Interacter, TEXT("BP_BlockerCharacter"))
+        || HouseworkNative::GetBool(this, TEXT("Completed"))
+        || HouseworkNative::GetBool(this, TEXT("InProgress")))
     {
         return;
     }
@@ -326,10 +333,8 @@ void AHouseworkNativeBase::CompleteHousework()
     }
     APawn* Pawn = Cast<APawn>(Interacter);
     APlayerController* Controller = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
-    if (Controller && Cast<ACharacter>(Pawn))
+    if (Controller && IsCharacterKind(Pawn, TEXT("BP_BlockerCharacter")))
     {
-        // The reflected property keeps its legacy name for Blueprint asset compatibility,
-        // but now stores whichever player actually completed this housework.
         HouseworkNative::SetObject(this, TEXT("RewardedBlockerController"), Controller);
         ApplySpeedDelta(Controller, 60.0);
     }
@@ -401,18 +406,41 @@ void AHouseworkNativeBase::EndHouseworkSession()
 
 void AHouseworkNativeBase::SabotageHousework()
 {
+    ApplySabotageState();
+}
+
+bool AHouseworkNativeBase::CanSabotageHousework(AActor* Saboteur) const
+{
+    return IsValid(Saboteur)
+        && IsCharacterKind(Saboteur, TEXT("BP_DrinkerCharacter"))
+        && HouseworkNative::GetBool(this, TEXT("Completed"))
+        && !HouseworkNative::GetBool(this, TEXT("InProgress"));
+}
+
+bool AHouseworkNativeBase::TrySabotageHousework(AActor* Saboteur)
+{
+    if (!HasAuthority() || !CanSabotageHousework(Saboteur))
+    {
+        return false;
+    }
+
+    return ApplySabotageState();
+}
+
+bool AHouseworkNativeBase::ApplySabotageState()
+{
     if (!HasAuthority()
         || !HouseworkNative::GetBool(this, TEXT("Completed"))
         || HouseworkNative::GetBool(this, TEXT("InProgress")))
     {
-        return;
+        return false;
     }
 
     APlayerController* RewardedController = Cast<APlayerController>(
         HouseworkNative::GetObject(this, TEXT("RewardedBlockerController")));
     if (!RewardedController)
     {
-        return;
+        return false;
     }
 
     HouseworkNative::SetBool(this, TEXT("Completed"), false);
@@ -420,6 +448,7 @@ void AHouseworkNativeBase::SabotageHousework()
     ApplySpeedDelta(RewardedController, -60.0);
     HouseworkNative::SetObject(this, TEXT("RewardedBlockerController"), nullptr);
     ForceNetUpdate();
+    return true;
 }
 
 void AHouseworkNativeBase::OnRep_Completed()

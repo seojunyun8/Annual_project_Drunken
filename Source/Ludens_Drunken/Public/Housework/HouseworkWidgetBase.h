@@ -29,6 +29,9 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Housework")
     void NotifyHouseworkCancelled();
 
+    UFUNCTION(BlueprintCallable, Category = "Housework|Laundry")
+    void RegisterClothInserted(UUserWidget* ClothItem);
+
     void CheckLaundryClothInside(UHouseworkClothWidget* Cloth);
     void SetCompletionTarget(UHouseworkWidgetBase* InTarget);
 
@@ -61,6 +64,7 @@ private:
     void FinishValveRotation();
 
     void InitializeLaundry();
+    void FinishLaundry();
 
     bool bNativeInitialized = false;
     bool bCookingMode = false;

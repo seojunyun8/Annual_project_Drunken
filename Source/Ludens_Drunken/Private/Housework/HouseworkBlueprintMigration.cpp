@@ -9,6 +9,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Housework/HouseworkClothWidget.h"
 #include "Housework/HouseworkDishImageWidget.h"
+#include "Housework/DrunkenPlayerController.h"
 #include "Housework/HouseworkIngredientWidget.h"
 #include "Housework/HouseworkNativeBase.h"
 #include "Housework/HouseworkWidgetBase.h"
@@ -253,9 +254,48 @@ bool MigrateSimple(
     return CompileAndSave(Blueprint);
 }
 
+bool MigrateSabotageController()
+{
+    // Keep the existing Blueprint functions and UI, but move the F-hold input and
+    // authoritative sabotage RPC into a native PlayerController parent.
+    return MigrateSimple(
+        TEXT("/Game/FirstPerson/Blueprints/BP_FirstPersonPlayerController.BP_FirstPersonPlayerController"),
+        ADrunkenPlayerController::StaticClass(), {}, false);
+}
+
+void RunSabotageControllerMigration()
+{
+    const bool bSucceeded = MigrateSabotageController();
+    UE_LOG(LogTemp, Display, TEXT("SABOTAGE_CONTROLLER_MIGRATION|Complete=%s"),
+        bSucceeded ? TEXT("true") : TEXT("false"));
+}
+
+bool RefreshLaundryDropZone()
+{
+    UBlueprint* Blueprint = LoadBlueprint(
+        TEXT("/Game/HouseWork/Laundry/WBP_LaundryDropZone.WBP_LaundryDropZone"));
+    if (!Blueprint)
+    {
+        return false;
+    }
+
+    Blueprint->Modify();
+    FBlueprintEditorUtils::RefreshAllNodes(Blueprint);
+    return CompileAndSave(Blueprint);
+}
+
+void RunLaundryDropZoneRefresh()
+{
+    const bool bSucceeded = RefreshLaundryDropZone();
+    UE_LOG(LogTemp, Display, TEXT("LAUNDRY_DROP_ZONE_REFRESH|Complete=%s"),
+        bSucceeded ? TEXT("true") : TEXT("false"));
+}
+
 void RunMigration()
 {
     bool bAllSucceeded = true;
+
+    bAllSucceeded &= MigrateSabotageController();
 
     UBlueprint* ActorBase = LoadBlueprint(TEXT("/Game/HouseWork/BP_HouseworkBase.BP_HouseworkBase"));
     if (ActorBase)
@@ -316,6 +356,7 @@ void RunMigration()
     bAllSucceeded &= MigrateSimple(
         TEXT("/Game/HouseWork/Laundry/WBP_Laundry.WBP_Laundry"), nullptr,
         { TEXT("CheckClothInside") }, true);
+    bAllSucceeded &= RefreshLaundryDropZone();
 
     bAllSucceeded &= MigrateSimple(
         TEXT("/Game/HouseWork/BP_Washdish.BP_Washdish"), nullptr,
@@ -338,6 +379,16 @@ FAutoConsoleCommand MigrateHouseworkCommand(
     TEXT("Drunken.MigrateHouseworkToCpp"),
     TEXT("Move housework execution logic into native C++ parents while preserving Blueprint visuals."),
     FConsoleCommandDelegate::CreateStatic(&RunMigration));
+
+FAutoConsoleCommand MigrateSabotageControllerCommand(
+    TEXT("Drunken.MigrateSabotageControllerToCpp"),
+    TEXT("Reparent the existing PlayerController Blueprint to the native sabotage controller."),
+    FConsoleCommandDelegate::CreateStatic(&RunSabotageControllerMigration));
+
+FAutoConsoleCommand RefreshLaundryDropZoneCommand(
+    TEXT("Drunken.RefreshLaundryDropZone"),
+    TEXT("Refresh the laundry drop zone after restoring its native registration function."),
+    FConsoleCommandDelegate::CreateStatic(&RunLaundryDropZoneRefresh));
 }
 
 #endif

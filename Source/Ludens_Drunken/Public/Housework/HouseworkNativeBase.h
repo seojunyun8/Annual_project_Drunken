@@ -45,6 +45,12 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Housework")
     void SabotageHousework();
 
+    UFUNCTION(BlueprintPure, Category = "Housework")
+    bool CanSabotageHousework(AActor* Saboteur) const;
+
+    UFUNCTION(BlueprintCallable, Category = "Housework")
+    bool TrySabotageHousework(AActor* Saboteur);
+
     UFUNCTION(BlueprintCallable, Category = "Housework")
     void HandleHouseworkInteract(AActor* Interacter);
 
@@ -65,6 +71,7 @@ public:
 
 private:
     bool IsCharacterKind(const AActor* Actor, const TCHAR* BlueprintClassStem) const;
+    bool ApplySabotageState();
     void ApplySpeedDelta(APlayerController* Controller, double Delta);
     void RequestOpenHouseworkUI(APlayerController* Controller);
 

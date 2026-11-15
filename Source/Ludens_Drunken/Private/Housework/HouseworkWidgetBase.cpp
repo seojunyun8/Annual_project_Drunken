@@ -13,6 +13,7 @@
 #include "Housework/HouseworkNativeBase.h"
 #include "InputCoreTypes.h"
 #include "TimerManager.h"
+#include "Blueprint/WidgetTree.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -544,6 +545,64 @@ void UHouseworkWidgetBase::InitializeLaundry()
     }
 }
 
+void UHouseworkWidgetBase::RegisterClothInserted(UUserWidget* ClothItem)
+{
+    if (bLaundryCompleted || !IsValid(ClothItem)
+        || HouseworkWidgetNative::ReadBool(ClothItem, TEXT("bInserted")))
+    {
+        return;
+    }
+
+    int32 RequiredClothCount = 0;
+    if (WidgetTree)
+    {
+        TArray<UWidget*> AllWidgets;
+        WidgetTree->GetAllWidgets(AllWidgets);
+        for (const UWidget* Widget : AllWidgets)
+        {
+            if (Widget && Widget->GetClass()->GetName().Contains(TEXT("WBP_LaundryItem")))
+            {
+                ++RequiredClothCount;
+            }
+        }
+    }
+    if (RequiredClothCount <= 0)
+    {
+        RequiredClothCount = ClothWidgets.Num();
+    }
+    if (RequiredClothCount <= 0)
+    {
+        RequiredClothCount = HouseworkWidgetNative::ReadInt(
+            this, TEXT("RequiredClothCount"), 8);
+    }
+
+    HouseworkWidgetNative::WriteBool(ClothItem, TEXT("bInserted"), true);
+    ClothItem->SetIsEnabled(false);
+    ClothItem->SetVisibility(ESlateVisibility::Collapsed);
+
+    ++InsertedClothCount;
+    HouseworkWidgetNative::WriteInt(this, TEXT("InsertedCount"), InsertedClothCount);
+    if (InsertedClothCount >= RequiredClothCount)
+    {
+        FinishLaundry();
+    }
+}
+
+void UHouseworkWidgetBase::FinishLaundry()
+{
+    if (bLaundryCompleted)
+    {
+        return;
+    }
+
+    bLaundryCompleted = true;
+    if (UWidget* ClearText = GetWidgetFromName(TEXT("TextBlock_Clear")))
+    {
+        ClearText->SetVisibility(ESlateVisibility::Visible);
+    }
+    NotifyHouseworkCompleted();
+}
+
 void UHouseworkWidgetBase::CheckLaundryClothInside(UHouseworkClothWidget* Cloth)
 {
     if (!bLaundryMode || bLaundryCompleted || !Cloth || Cloth->IsInserted())
@@ -585,12 +644,7 @@ void UHouseworkWidgetBase::CheckLaundryClothInside(UHouseworkClothWidget* Cloth)
     HouseworkWidgetNative::WriteInt(this, TEXT("InsertedCount"), InsertedClothCount);
     if (InsertedClothCount >= ClothWidgets.Num())
     {
-        bLaundryCompleted = true;
-        if (UWidget* ClearText = GetWidgetFromName(TEXT("TextBlock_Clear")))
-        {
-            ClearText->SetVisibility(ESlateVisibility::Visible);
-        }
-        NotifyHouseworkCompleted();
+        FinishLaundry();
     }
 }
 
