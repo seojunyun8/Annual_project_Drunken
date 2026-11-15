@@ -126,7 +126,7 @@ FText AHouseworkNativeBase::GetHouseworkInteractionText(AActor* Interactor) cons
     if (HouseworkNative::GetBool(this, TEXT("Completed")))
     {
         return IsCharacterKind(Interactor, TEXT("BP_DrinkerCharacter"))
-            ? FText::FromString(TEXT("[F] 2초간 길게 눌러 집안일 망치기"))
+            ? FText::FromString(TEXT("[E] 2초간 길게 눌러 집안일 망치기"))
             : FText::GetEmpty();
     }
     return IsCharacterKind(Interactor, TEXT("BP_BlockerCharacter"))

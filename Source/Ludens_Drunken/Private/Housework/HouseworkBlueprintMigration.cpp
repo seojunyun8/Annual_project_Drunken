@@ -256,7 +256,7 @@ bool MigrateSimple(
 
 bool MigrateSabotageController()
 {
-    // Keep the existing Blueprint functions and UI, but move the F-hold input and
+    // Keep the existing Blueprint functions and UI, but move the E-hold input and
     // authoritative sabotage RPC into a native PlayerController parent.
     return MigrateSimple(
         TEXT("/Game/FirstPerson/Blueprints/BP_FirstPersonPlayerController.BP_FirstPersonPlayerController"),
