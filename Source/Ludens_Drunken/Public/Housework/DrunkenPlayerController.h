@@ -26,13 +26,14 @@ public:
 protected:
     virtual void BeginPlay() override;
     virtual void PlayerTick(float DeltaSeconds) override;
-    virtual void SetupInputComponent() override;
+    virtual bool InputKey(const FInputKeyEventArgs& Params) override;
 
 private:
-    void HandleSabotagePressed();
+    bool TryBeginSabotageHold();
     void HandleSabotageReleased();
     void CompleteSabotageHold();
     void EnsureSabotagePromptWidget();
+    void UpdateHouseworkInteractionPrompt();
     void UpdateSabotagePrompt();
     void SetSabotagePromptVisible(bool bVisible);
 

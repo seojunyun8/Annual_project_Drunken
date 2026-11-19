@@ -69,6 +69,9 @@ public:
 
     void RegisterActiveWidget(UHouseworkWidgetBase* Widget);
 
+protected:
+    virtual void BeginPlay() override;
+
 private:
     bool IsCharacterKind(const AActor* Actor, const TCHAR* BlueprintClassStem) const;
     bool ApplySabotageState();
