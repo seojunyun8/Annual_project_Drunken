@@ -49,7 +49,8 @@ void ADrunkenPlayerController::BeginPlay()
 void ADrunkenPlayerController::PlayerTick(const float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
-    if (IsLocalController())
+    ValidateBrewingSession();
+    if (IsLocalController() && !BrewingWidget)
     {
         UpdateHouseworkInteractionPrompt();
         UpdateSabotagePrompt();
