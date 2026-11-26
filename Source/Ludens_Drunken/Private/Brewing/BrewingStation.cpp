@@ -241,7 +241,7 @@ void ABrewingStation::PlaceIngredient(ADrunkenPlayerController& Controller, cons
         SendView(LOCTEXT("DisplayFailed", "제조대에 재료를 올릴 수 없습니다."));
         return;
     }
-    if (!BrewingInventory::RemoveItem(*Inventory, Ingredient.Data))
+    if (!BrewingInventory::RemoveItem(*Inventory, Slot))
     {
         Ingredient.Display->Destroy();
         SendView(LOCTEXT("RemoveFailed", "인벤토리에서 재료를 꺼낼 수 없습니다."));

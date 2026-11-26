@@ -5,9 +5,7 @@
 #include "BrewingDisplayItem.h"
 #include "BrewingInventory.h"
 #include "Components/ActorComponent.h"
-#include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
-#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Housework/DrunkenPlayerController.h"
@@ -15,6 +13,7 @@
 #include "Misc/ScopeExit.h"
 #include "TimerManager.h"
 #include "UObject/Script.h"
+#include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBrewingStationTest, "Project.Brewing.StationCompletesAndReleasesResult",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -23,12 +22,12 @@ bool FBrewingStationTest::RunTest(const FString& Parameters)
 {
     UClass* TableClass = LoadClass<ABrewingStation>(nullptr,
         TEXT("/Game/Blueprints/Interactables/BP_BarTable.BP_BarTable_C"));
-    UClass* InventoryClass = LoadClass<UActorComponent>(nullptr,
-        TEXT("/Game/Blueprints/BP_InventoryComponent.BP_InventoryComponent_C"));
+    UClass* PawnClass = LoadClass<APawn>(nullptr,
+        TEXT("/Game/FirstPerson/Blueprints/BP_DrinkerCharacter.BP_DrinkerCharacter_C"));
     UClass* Interface = LoadClass<UInterface>(nullptr,
         TEXT("/Game/Blueprints/Interface/BPI_Interactable.BPI_Interactable_C"));
     if (!TestTrue(TEXT("Saved station implements the existing interaction interface"),
-        TableClass && Interface && TableClass->ImplementsInterface(Interface) && InventoryClass))
+        TableClass && Interface && TableClass->ImplementsInterface(Interface) && PawnClass))
     {
         return false;
     }
@@ -47,15 +46,17 @@ bool FBrewingStationTest::RunTest(const FString& Parameters)
 
     ABrewingStation* Table = World->SpawnActor<ABrewingStation>(TableClass);
     ADrunkenPlayerController* Controller = World->SpawnActor<ADrunkenPlayerController>();
-    APawn* Pawn = World->SpawnActor<APawn>();
+    APawn* Pawn = World->SpawnActor<APawn>(PawnClass, FVector(150.0, 0.0, 0.0), FRotator::ZeroRotator);
     if (!TestTrue(TEXT("Station and test player spawn"), Table && Controller && Pawn))
     {
         return false;
     }
 
-    UActorComponent* Inventory = NewObject<UActorComponent>(Pawn, InventoryClass);
-    Pawn->AddInstanceComponent(Inventory);
-    Inventory->RegisterComponent();
+    UActorComponent* Inventory = BrewingInventory::FindComponent(Pawn);
+    if (!TestNotNull(TEXT("Drinker has the game inventory Blueprint"), Inventory))
+    {
+        return false;
+    }
     Controller->Possess(Pawn);
     if (!TestTrue(TEXT("Station can be reserved with the real inventory component"), Table->Open(*Controller, 1))
         || !TestTrue(TEXT("Station replicates"), Table->GetIsReplicated())
@@ -65,34 +66,72 @@ bool FBrewingStationTest::RunTest(const FString& Parameters)
         return false;
     }
 
-    // Seed the station alone so this test does not depend on implementing the inventory's RemoveItem stub.
     const FBrewingRecipe& Recipe = Table->Recipes[0];
-    const FName ExpectedIngredients[] = { TEXT("Lemon"), TEXT("Bottle") };
-    TArray<TWeakObjectPtr<ABrewingDisplayItem>> Displays;
-    for (int32 Index = Recipe.Ingredients.Num() - 1; Index >= 0; --Index)
+    const FArrayProperty* Slots = FindFProperty<FArrayProperty>(Inventory->GetClass(), TEXT("InventorySlots"));
+    if (!TestNotNull(TEXT("Inventory has its Blueprint slot array"), Slots))
     {
-        const TSubclassOf<AActor> ItemClass = Recipe.Ingredients[Index].ItemClass;
-        const UStaticMeshComponent* Mesh = AActor::GetActorClassDefaultComponentByName<UStaticMeshComponent>(
-            ItemClass, TEXT("SM_Item"));
-        if (!TestTrue(TEXT("Ingredient class has a display mesh"), Mesh && Mesh->GetStaticMesh()))
+        return false;
+    }
+    // This test world does not run the inventory's BeginPlay slot initialization.
+    FScriptArrayHelper SlotArray(Slots, Slots->ContainerPtrToValuePtr<void>(Inventory));
+    SlotArray.Resize(3);
+    for (const int32 RecipeIndex : { 1, 1, 0 })
+    {
+        const AActor* Defaults = Recipe.Ingredients[RecipeIndex].ItemClass.GetDefaultObject();
+        const FStructProperty* Item = Defaults
+            ? FindFProperty<FStructProperty>(Defaults->GetClass(), TEXT("ItemData")) : nullptr;
+        if (!TestNotNull(TEXT("Ingredient Blueprint has item data"), Item))
         {
             return false;
         }
-        FStagedBrewingItem& Staged = Table->Staged.AddDefaulted_GetRef();
-        Staged.View = BrewingInventory::ReadWorldItem(*ItemClass.GetDefaultObject());
-        TestEqual(TEXT("Recipe uses the expected lemon and original bottle item IDs"), Staged.View.Id, ExpectedIngredients[Index]);
-        Staged.View.Slot = Index;
-        Staged.Display = ABrewingDisplayItem::Spawn(*Table, *Mesh->GetStaticMesh(), Table->GetDisplayTransform(Index));
-        if (!TestNotNull(TEXT("Ingredient display spawns on the table"), Staged.Display.Get()))
+        FInstancedStruct Data;
+        Data.InitializeAs(Item->Struct, Item->ContainerPtrToValuePtr<uint8>(Defaults));
+        if (!TestTrue(TEXT("Blueprint AddItem seeds an ingredient"), BrewingInventory::AddItem(*Inventory, Data)))
         {
             return false;
         }
-        Displays.Add(Staged.Display.Get());
-        if (Table->Staged.Num() == 1)
-        {
-            Table->StartBrewing(*Controller);
-            TestTrue(TEXT("A single ingredient cannot start the lemon recipe"), Table->Phase == EBrewingPhase::Selecting);
-        }
+    }
+
+    const TArray<FBrewingItemView> InitialItems = BrewingInventory::ReadSlots(*Inventory);
+    if (!TestEqual(TEXT("Inventory has two identical bottles and a lemon"), InitialItems.Num(), 3))
+    {
+        return false;
+    }
+    const FBrewingItemView& Bottle = InitialItems[1];
+    const FBrewingItemView& Lemon = InitialItems[2];
+    TestEqual(TEXT("Bottle item ID"), Bottle.Id, FName(TEXT("Bottle")));
+    TestEqual(TEXT("Lemon item ID"), Lemon.Id, FName(TEXT("Lemon")));
+    Table->PlaceIngredient(*Controller, Bottle.Slot, Lemon.Id, Bottle.ItemClass);
+    TestTrue(TEXT("A stale selection leaves the inventory and table intact"),
+        Table->Staged.IsEmpty() && BrewingInventory::ReadSlots(*Inventory).Num() == 3);
+
+    Table->PlaceIngredient(*Controller, Bottle.Slot, Bottle.Id, Bottle.ItemClass);
+    FBrewingItemView RemainingItem;
+    if (!TestTrue(TEXT("RemoveItem clears the clicked slot and keeps the identical bottle in the other slot"),
+        Table->Staged.Num() == 1 && !BrewingInventory::ReadSlot(*Inventory, Bottle.Slot, RemainingItem)
+        && BrewingInventory::ReadSlot(*Inventory, InitialItems[0].Slot, RemainingItem)
+        && RemainingItem.Id == Bottle.Id))
+    {
+        return false;
+    }
+    Table->StartBrewing(*Controller);
+    TestTrue(TEXT("A single ingredient cannot start the lemon recipe"), Table->Phase == EBrewingPhase::Selecting);
+    Table->ReturnIngredients(*Controller);
+    TestTrue(TEXT("Reset returns the original item data through AddItem"),
+        Table->Staged.IsEmpty() && BrewingInventory::ReadSlot(*Inventory, Bottle.Slot, RemainingItem)
+        && RemainingItem.Id == Bottle.Id);
+
+    Table->PlaceIngredient(*Controller, Bottle.Slot, Bottle.Id, Bottle.ItemClass);
+    Table->PlaceIngredient(*Controller, Lemon.Slot, Lemon.Id, Lemon.ItemClass);
+    if (!TestEqual(TEXT("Both ingredients stage successfully"), Table->Staged.Num(), 2))
+    {
+        return false;
+    }
+    TArray<TWeakObjectPtr<ABrewingDisplayItem>> Displays;
+    for (const FStagedBrewingItem& Ingredient : Table->Staged)
+    {
+        TestNotNull(TEXT("Ingredient display spawns on the table"), Ingredient.Display.Get());
+        Displays.Add(Ingredient.Display.Get());
     }
 
     Table->StartBrewing(*Controller);

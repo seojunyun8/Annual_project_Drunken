@@ -21,11 +21,11 @@
 | 항목 | 계약 |
 | --- | --- |
 | 기존 함수 | `BP_InventoryComponent.RemoveItem` |
-| 입력 | `OldItem: ST_ItemData`. 제조대에서 클릭 당시의 인벤토리 슬롯을 서버에서 읽은 값 |
-| 출력 | `IsSuccess: bool`. 서버에서 일치하는 아이템 한 개를 제거했을 때 `true`. 일치 항목이 없거나 제거할 수 없을 때 `false` |
-| 성공 처리 | `OldItem`과 일치하는 첫 번째 슬롯을 기본 빈 아이템으로 교체한다. 배열 길이와 다른 슬롯 인덱스를 유지한다. 선택 중인 슬롯을 비웠으면 기존 `UpdateHeldItem(CurrentSlotIndex)`를 호출하고, 기존 인벤토리 변경 알림과 복제로 HUD를 갱신한다. |
+| 입력 | `SlotIndex: int`. 제조대가 서버에서 재료의 클래스와 ID를 다시 확인한 슬롯 번호 |
+| 출력 | `IsSuccess: bool`. 지정한 슬롯의 아이템을 제거했을 때 `true` |
+| 성공 처리 | 지정한 슬롯을 비운다. 제조대는 제거 전에 읽어 둔 `ST_ItemData`를 보관하고, 초기화 시 기존 `AddItem`으로 돌려준다. |
 | 실패 처리 | 인벤토리와 손에 든 아이템 상태를 유지한다. |
 
 `main`의 `BP_InventoryComponent`가 서버에서 `RemoveItem`을 처리한다. 제거에 실패하면 제조대는 실패 메시지를 표시하고 임시 월드 표시를 제거한다.
 
-에디터 자동화 테스트 `Project.Brewing.StationCompletesAndReleasesResult`는 제조대에 테스트 재료를 준비한 뒤 타이머, 결과 생성, 재료 표시 제거, 결과 회수 후 상태 초기화를 검증한다.
+에디터 자동화 테스트 `Project.Brewing.StationCompletesAndReleasesResult`는 실제 인벤토리 Blueprint를 사용해 선택 슬롯 제거, 재료 반환, 타이머, 결과 생성 및 제조대 상태 초기화를 검증한다.
