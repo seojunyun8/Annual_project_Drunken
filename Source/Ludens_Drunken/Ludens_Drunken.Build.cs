@@ -10,7 +10,7 @@ public class Ludens_Drunken : ModuleRules
 	
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore" });
 
-		PrivateDependencyModuleNames.AddRange(new string[] {  });
+		PrivateDependencyModuleNames.Add("Niagara");
 
 		if (Target.bBuildEditor)
 		{

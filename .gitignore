@@ -8,6 +8,7 @@ Saved/
 .idea/
 
 *.sln
+*.slnx
 *.suo
 *.user
 *.userosscache
