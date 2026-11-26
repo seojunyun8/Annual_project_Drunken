@@ -42,8 +42,13 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Housework")
     void EndHouseworkSession();
 
+    static bool IsDrinkerCharacter(const AActor* Actor);
+
+    UFUNCTION(BlueprintPure, Category = "Housework")
+    bool CanSabotageHousework(AActor* Saboteur) const;
+
     UFUNCTION(BlueprintCallable, Category = "Housework")
-    void SabotageHousework();
+    bool TrySabotageHousework(AActor* Saboteur);
 
     UFUNCTION(BlueprintCallable, Category = "Housework")
     void HandleHouseworkInteract(AActor* Interacter);
@@ -63,8 +68,10 @@ public:
 
     void RegisterActiveWidget(UHouseworkWidgetBase* Widget);
 
+protected:
+    virtual void BeginPlay() override;
+
 private:
-    bool IsCharacterKind(const AActor* Actor, const TCHAR* BlueprintClassStem) const;
     void ApplySpeedDelta(APlayerController* Controller, double Delta);
     void RequestOpenHouseworkUI(APlayerController* Controller);
 

@@ -2,18 +2,40 @@
 
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Housework/HouseworkWidgetBase.h"
 #include "UObject/StructOnScope.h"
+#include "UObject/TopLevelAssetPath.h"
 #include "UObject/UnrealType.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHouseworkNative, Log, All);
 
 namespace HouseworkNative
 {
+const FTopLevelAssetPath BlockerClassPath(
+    TEXT("/Game/FirstPerson/Blueprints/BP_BlockerCharacter"), TEXT("BP_BlockerCharacter_C"));
+const FTopLevelAssetPath DrinkerClassPath(
+    TEXT("/Game/FirstPerson/Blueprints/BP_DrinkerCharacter"), TEXT("BP_DrinkerCharacter_C"));
+
+bool IsCharacterOfClass(const AActor* Actor, const FTopLevelAssetPath& BlueprintClassPath)
+{
+    for (const UClass* Class = IsValid(Actor) ? Actor->GetClass() : nullptr;
+        Class; Class = Class->GetSuperClass())
+    {
+        if (Class->GetClassPathName() == BlueprintClassPath)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool GetBool(const UObject* Object, const FName Name, const bool Fallback = false)
 {
     if (const FBoolProperty* Property = Object ? FindFProperty<FBoolProperty>(Object->GetClass(), Name) : nullptr)
@@ -95,52 +117,77 @@ AHouseworkNativeBase::AHouseworkNativeBase()
     bReplicates = true;
 }
 
-bool AHouseworkNativeBase::IsCharacterKind(const AActor* Actor, const TCHAR* BlueprintClassStem) const
+void AHouseworkNativeBase::BeginPlay()
 {
-    for (const UClass* Class = Actor ? Actor->GetClass() : nullptr; Class; Class = Class->GetSuperClass())
+    Super::BeginPlay();
+
+    static const FName SphereHandle(TEXT("GizmoSphereHandle"));
+    static const FName BoxHandle(TEXT("GizmoBoxHandle"));
+    constexpr double MinimumInteractionExtent = 30.0;
+
+    TInlineComponentArray<UStaticMeshComponent*> MeshComponents(this);
+    for (UStaticMeshComponent* MeshComponent : MeshComponents)
     {
-        if (Class->GetName().Contains(BlueprintClassStem))
+        const UStaticMesh* Mesh = MeshComponent->GetStaticMesh();
+        if (!Mesh || !MeshComponent->IsVisible() || !MeshComponent->IsQueryCollisionEnabled()
+            || (Mesh->GetFName() != SphereHandle && Mesh->GetFName() != BoxHandle)
+            || MeshComponent->GetCollisionResponseToChannel(ECC_Visibility) != ECR_Block)
         {
-            return true;
+            continue;
         }
+
+        // Keep the interaction volume reachable above the floor even for very small placeholders.
+        const FBoxSphereBounds Bounds = MeshComponent->Bounds;
+        const FVector InteractionExtent = Bounds.BoxExtent.ComponentMax(FVector(MinimumInteractionExtent));
+        const FVector Center = Bounds.Origin + FVector(0.0, 0.0, InteractionExtent.Z - Bounds.BoxExtent.Z);
+        UBoxComponent* InteractionBox = NewObject<UBoxComponent>(this);
+        AddInstanceComponent(InteractionBox);
+        InteractionBox->SetupAttachment(MeshComponent);
+        InteractionBox->SetAbsolute(false, true, true);
+        InteractionBox->SetWorldLocation(Center);
+        InteractionBox->InitBoxExtent(InteractionExtent);
+        InteractionBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        InteractionBox->SetCollisionResponseToAllChannels(ECR_Ignore);
+        InteractionBox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+        InteractionBox->SetGenerateOverlapEvents(false);
+        InteractionBox->SetCanEverAffectNavigation(false);
+        InteractionBox->RegisterComponent();
     }
-    return false;
+}
+
+bool AHouseworkNativeBase::IsDrinkerCharacter(const AActor* Actor)
+{
+    return HouseworkNative::IsCharacterOfClass(Actor, HouseworkNative::DrinkerClassPath);
 }
 
 bool AHouseworkNativeBase::CanHouseworkInteract(AActor* Interactor) const
 {
-    const bool bCompleted = HouseworkNative::GetBool(this, TEXT("Completed"));
-    if (IsCharacterKind(Interactor, TEXT("BP_BlockerCharacter")))
-    {
-        return !bCompleted;
-    }
-    if (IsCharacterKind(Interactor, TEXT("BP_DrinkerCharacter")))
-    {
-        return !bCompleted;
-    }
-    return false;
+    return HouseworkNative::IsCharacterOfClass(Interactor, HouseworkNative::BlockerClassPath)
+        && !HouseworkNative::GetBool(this, TEXT("Completed"))
+        && !HouseworkNative::GetBool(this, TEXT("InProgress"));
 }
 
 FText AHouseworkNativeBase::GetHouseworkInteractionText(AActor* Interactor) const
 {
-    if (HouseworkNative::GetBool(this, TEXT("Completed")))
+    if (!CanHouseworkInteract(Interactor))
     {
         return FText::GetEmpty();
     }
-    return HouseworkNative::GetText(this, TEXT("InteractionText"));
+
+    const FText InteractionText = HouseworkNative::GetText(this, TEXT("InteractionText"));
+    return InteractionText.IsEmpty()
+        ? NSLOCTEXT("Housework", "StartPrompt", "[E] 집안일 시작")
+        : InteractionText;
 }
 
 void AHouseworkNativeBase::HandleHouseworkInteract(AActor* Interacter)
 {
-    if (!HouseworkNative::GetBool(this, TEXT("Completed")) && CanHouseworkInteract(Interacter))
-    {
-        StartHouseWork(Interacter);
-    }
+    StartHouseWork(Interacter);
 }
 
 void AHouseworkNativeBase::StartHouseWork(AActor* Interacter)
 {
-    if (!IsValid(Interacter) || HouseworkNative::GetBool(this, TEXT("InProgress")))
+    if (!HasAuthority() || !CanHouseworkInteract(Interacter))
     {
         return;
     }
@@ -326,10 +373,8 @@ void AHouseworkNativeBase::CompleteHousework()
     }
     APawn* Pawn = Cast<APawn>(Interacter);
     APlayerController* Controller = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
-    if (Controller && Cast<ACharacter>(Pawn))
+    if (Controller && HouseworkNative::IsCharacterOfClass(Pawn, HouseworkNative::BlockerClassPath))
     {
-        // The reflected property keeps its legacy name for Blueprint asset compatibility,
-        // but now stores whichever player actually completed this housework.
         HouseworkNative::SetObject(this, TEXT("RewardedBlockerController"), Controller);
         ApplySpeedDelta(Controller, 60.0);
     }
@@ -341,6 +386,11 @@ void AHouseworkNativeBase::CompleteHousework()
 
 void AHouseworkNativeBase::ServerCompleteHousework_Implementation()
 {
+    if (!HasAuthority())
+    {
+        return;
+    }
+
     UE_LOG(LogHouseworkNative, Display,
         TEXT("Server received completion for %s from owner=%s"),
         *GetName(), *GetNameSafe(GetOwner()));
@@ -365,7 +415,10 @@ void AHouseworkNativeBase::CancelHousework()
 
 void AHouseworkNativeBase::ServerCancelHousework_Implementation()
 {
-    CancelHousework();
+    if (HasAuthority())
+    {
+        CancelHousework();
+    }
 }
 
 void AHouseworkNativeBase::EndHouseworkSession()
@@ -399,27 +452,31 @@ void AHouseworkNativeBase::EndHouseworkSession()
     HouseworkNative::SetObject(this, TEXT("ActiveWidget"), nullptr);
 }
 
-void AHouseworkNativeBase::SabotageHousework()
+bool AHouseworkNativeBase::CanSabotageHousework(AActor* Saboteur) const
 {
-    if (!HasAuthority()
-        || !HouseworkNative::GetBool(this, TEXT("Completed"))
-        || HouseworkNative::GetBool(this, TEXT("InProgress")))
+    return IsDrinkerCharacter(Saboteur)
+        && HouseworkNative::GetBool(this, TEXT("Completed"))
+        && !HouseworkNative::GetBool(this, TEXT("InProgress"));
+}
+
+bool AHouseworkNativeBase::TrySabotageHousework(AActor* Saboteur)
+{
+    if (!HasAuthority() || !CanSabotageHousework(Saboteur))
     {
-        return;
+        return false;
     }
 
     APlayerController* RewardedController = Cast<APlayerController>(
         HouseworkNative::GetObject(this, TEXT("RewardedBlockerController")));
-    if (!RewardedController)
-    {
-        return;
-    }
-
     HouseworkNative::SetBool(this, TEXT("Completed"), false);
     HouseworkNative::SetBool(this, TEXT("InProgress"), false);
-    ApplySpeedDelta(RewardedController, -60.0);
+    if (IsValid(RewardedController))
+    {
+        ApplySpeedDelta(RewardedController, -60.0);
+    }
     HouseworkNative::SetObject(this, TEXT("RewardedBlockerController"), nullptr);
     ForceNetUpdate();
+    return true;
 }
 
 void AHouseworkNativeBase::OnRep_Completed()

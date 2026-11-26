@@ -7,6 +7,7 @@
 #include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
 #include "HAL/IConsoleManager.h"
+#include "Housework/DrunkenPlayerController.h"
 #include "Housework/HouseworkClothWidget.h"
 #include "Housework/HouseworkDishImageWidget.h"
 #include "Housework/HouseworkIngredientWidget.h"
@@ -253,9 +254,25 @@ bool MigrateSimple(
     return CompileAndSave(Blueprint);
 }
 
+bool MigrateSabotageController()
+{
+    // Keep the existing Blueprint functions and UI, but move the E-hold input and
+    // authoritative sabotage RPC into a native PlayerController parent.
+    return MigrateSimple(
+        TEXT("/Game/FirstPerson/Blueprints/BP_FirstPersonPlayerController.BP_FirstPersonPlayerController"),
+        ADrunkenPlayerController::StaticClass(), {}, false);
+}
+
+void RunSabotageControllerMigration()
+{
+    const bool bSucceeded = MigrateSabotageController();
+    UE_LOG(LogTemp, Display, TEXT("SABOTAGE_CONTROLLER_MIGRATION|Complete=%s"),
+        bSucceeded ? TEXT("true") : TEXT("false"));
+}
+
 void RunMigration()
 {
-    bool bAllSucceeded = true;
+    bool bAllSucceeded = MigrateSabotageController();
 
     UBlueprint* ActorBase = LoadBlueprint(TEXT("/Game/HouseWork/BP_HouseworkBase.BP_HouseworkBase"));
     if (ActorBase)
@@ -338,6 +355,11 @@ FAutoConsoleCommand MigrateHouseworkCommand(
     TEXT("Drunken.MigrateHouseworkToCpp"),
     TEXT("Move housework execution logic into native C++ parents while preserving Blueprint visuals."),
     FConsoleCommandDelegate::CreateStatic(&RunMigration));
+
+FAutoConsoleCommand MigrateSabotageControllerCommand(
+    TEXT("Drunken.MigrateSabotageControllerToCpp"),
+    TEXT("Reparent the existing PlayerController Blueprint to the native sabotage controller."),
+    FConsoleCommandDelegate::CreateStatic(&RunSabotageControllerMigration));
 }
 
 #endif
