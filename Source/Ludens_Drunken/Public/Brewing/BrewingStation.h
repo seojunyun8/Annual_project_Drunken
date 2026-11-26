@@ -50,6 +50,7 @@ public:
     void PlaceIngredient(ADrunkenPlayerController& Controller, int32 Slot, FName Id, TSubclassOf<AActor> ItemClass);
     void ReturnIngredients(ADrunkenPlayerController& Controller);
     void StartBrewing(ADrunkenPlayerController& Controller);
+    void CollectResult(ADrunkenPlayerController& Controller);
 
 protected:
     void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

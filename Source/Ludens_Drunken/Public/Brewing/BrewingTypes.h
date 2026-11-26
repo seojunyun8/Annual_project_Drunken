@@ -22,7 +22,8 @@ enum class EBrewingAction : uint8
     Place,
     Return,
     Start,
-    Close
+    Close,
+    Collect
 };
 
 USTRUCT(BlueprintType)
@@ -119,6 +120,9 @@ struct FBrewingView
 
     UPROPERTY()
     FText Status;
+
+    UPROPERTY()
+    FText RecipeHint;
 
     UPROPERTY()
     float TimeRemaining = 0.0f;

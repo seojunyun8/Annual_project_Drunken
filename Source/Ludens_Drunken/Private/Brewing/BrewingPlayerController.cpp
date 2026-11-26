@@ -81,6 +81,9 @@ void ADrunkenPlayerController::ServerBrewingAction_Implementation(const int32 Se
         case EBrewingAction::Start:
             Station->StartBrewing(*this);
             break;
+        case EBrewingAction::Collect:
+            Station->CollectResult(*this);
+            break;
         default:
             break;
     }
@@ -109,6 +112,7 @@ void ADrunkenPlayerController::ClientShowBrewingView_Implementation(const FBrewi
         }
 
         SetSabotagePromptVisible(false);
+        BrewingWidget->HideGameplayHud();
         bPreviousBrewingMouseCursor = bShowMouseCursor;
         bShowMouseCursor = true;
         SetIgnoreMoveInput(true);
@@ -137,6 +141,7 @@ void ADrunkenPlayerController::RemoveBrewingWidget(const bool bRestoreInput)
         return;
     }
 
+    BrewingWidget->RestoreGameplayHud();
     BrewingWidget->RemoveFromParent();
     BrewingWidget = nullptr;
     SetIgnoreMoveInput(false);

@@ -1,5 +1,7 @@
 #include "BrewingWidget.h"
 
+#include "Blueprint/GameViewportSubsystem.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/HorizontalBox.h"
@@ -94,6 +96,10 @@ void UBrewingWidget::NativeOnInitialized()
 
     if (CraftScreen)
     {
+        if (UWidget* LegacyInstruction = CraftScreen->GetWidgetFromName(TEXT("TextBlock_155")))
+        {
+            LegacyInstruction->SetVisibility(ESlateVisibility::Collapsed);
+        }
         StartButton = Cast<UButton>(CraftScreen->GetWidgetFromName(TEXT("Btn_Craft")));
         ReturnButton = Cast<UButton>(CraftScreen->GetWidgetFromName(TEXT("Btn_Clear")));
         if (StartButton)
@@ -128,27 +134,105 @@ void UBrewingWidget::NativeOnInitialized()
     CloseSlot->SetPadding(FMargin(24));
 
     UBorder* Footer = WidgetTree->ConstructWidget<UBorder>();
-    Footer->SetBrushColor(FLinearColor(0.045f, 0.025f, 0.025f, 0.88f));
-    Footer->SetPadding(FMargin(16, 8));
+    Footer->SetBrushColor(FLinearColor(0.045f, 0.025f, 0.025f, 0.96f));
+    Footer->SetPadding(FMargin(22, 12));
     UOverlaySlot* FooterSlot = Root->AddChildToOverlay(Footer);
     FooterSlot->SetHorizontalAlignment(HAlign_Center);
     FooterSlot->SetVerticalAlignment(VAlign_Bottom);
-    FooterSlot->SetPadding(FMargin(12, 0, 12, 26));
+    FooterSlot->SetPadding(FMargin(16, 0, 16, 42));
 
     Controls = WidgetTree->ConstructWidget<UVerticalBox>();
-    Footer->AddChild(Controls);
-    StatusText = MakeLabel(*WidgetTree, FText::GetEmpty(), 20);
+    USizeBox* PanelSize = WidgetTree->ConstructWidget<USizeBox>();
+    PanelSize->SetMinDesiredWidth(340);
+    PanelSize->SetMaxDesiredWidth(640);
+    PanelSize->AddChild(Controls);
+    Footer->AddChild(PanelSize);
+
+    RecipeText = MakeLabel(*WidgetTree, FText::GetEmpty(), 24);
+    RecipeText->SetColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.81f, 0.53f)));
+    RecipeText->SetAutoWrapText(true);
+    Controls->AddChildToVerticalBox(RecipeText)->SetPadding(FMargin(0, 0, 0, 6));
+    StatusText = MakeLabel(*WidgetTree, FText::GetEmpty(), 18);
     StatusText->SetAutoWrapText(true);
     Controls->AddChildToVerticalBox(StatusText);
 
     UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
     Scroll->SetOrientation(Orient_Horizontal);
     USizeBox* InventorySize = WidgetTree->ConstructWidget<USizeBox>();
-    InventorySize->SetMaxDesiredWidth(680);
+    InventorySize->SetMaxDesiredWidth(640);
     InventorySize->AddChild(Scroll);
     Controls->AddChildToVerticalBox(InventorySize)->SetPadding(FMargin(0, 8, 0, 0));
     InventorySlots = WidgetTree->ConstructWidget<UHorizontalBox>();
     Scroll->AddChild(InventorySlots);
+
+    CollectButton = WidgetTree->ConstructWidget<UButton>();
+    CollectButton->AddChild(MakeLabel(*WidgetTree, LOCTEXT("Collect", "완성된 술 받기"), 18));
+    CollectButton->OnClicked.AddDynamic(this, &UBrewingWidget::Collect);
+    UVerticalBoxSlot* CollectSlot = Controls->AddChildToVerticalBox(CollectButton);
+    CollectSlot->SetHorizontalAlignment(HAlign_Center);
+    CollectSlot->SetPadding(FMargin(0, 8, 0, 0));
+}
+
+void UBrewingWidget::HideGameplayHud()
+{
+    TArray<UUserWidget*> ViewportWidgets;
+    UWidgetBlueprintLibrary::GetAllWidgetsOfClass(this, ViewportWidgets, UUserWidget::StaticClass());
+    for (UUserWidget* Widget : ViewportWidgets)
+    {
+        HideGameplayWidget(Widget, nullptr);
+    }
+    if (UGameViewportSubsystem* Viewport = UGameViewportSubsystem::Get(GetWorld()))
+    {
+        GameplayWidgetAddedHandle = Viewport->OnWidgetAdded.AddUObject(this, &UBrewingWidget::HideGameplayWidget);
+    }
+}
+
+void UBrewingWidget::HideGameplayWidget(UWidget* Widget, ULocalPlayer* Player)
+{
+    UUserWidget* Hud = Cast<UUserWidget>(Widget);
+    if (!Hud || (Player && Player != GetOwningLocalPlayer()) || Hud->GetOwningPlayer() != GetOwningPlayer())
+    {
+        return;
+    }
+
+    static const FName InventoryClassName(TEXT("WBP_Inventory_C"));
+    static const FName InteractClassName(TEXT("WBP_Interact_C"));
+    for (const UClass* Class = Hud->GetClass(); Class; Class = Class->GetSuperClass())
+    {
+        if (Class->GetFName() == InventoryClassName || Class->GetFName() == InteractClassName)
+        {
+            const TWeakObjectPtr<UUserWidget> Key(Hud);
+            HiddenGameplayWidgets.FindOrAdd(Key, Hud->GetVisibility());
+            Hud->SetVisibility(ESlateVisibility::Collapsed);
+            return;
+        }
+    }
+}
+
+void UBrewingWidget::RestoreGameplayHud()
+{
+    if (GameplayWidgetAddedHandle.IsValid())
+    {
+        if (UGameViewportSubsystem* Viewport = UGameViewportSubsystem::Get(GetWorld()))
+        {
+            Viewport->OnWidgetAdded.Remove(GameplayWidgetAddedHandle);
+        }
+        GameplayWidgetAddedHandle.Reset();
+    }
+    for (const auto& Entry : HiddenGameplayWidgets)
+    {
+        if (UUserWidget* Hud = Entry.Key.Get(); Hud && Hud->GetVisibility() == ESlateVisibility::Collapsed)
+        {
+            Hud->SetVisibility(Entry.Value);
+        }
+    }
+    HiddenGameplayWidgets.Reset();
+}
+
+void UBrewingWidget::NativeDestruct()
+{
+    RestoreGameplayHud();
+    Super::NativeDestruct();
 }
 
 void UBrewingWidget::ApplyView(const FBrewingView& NewView)
@@ -158,6 +242,8 @@ void UBrewingWidget::ApplyView(const FBrewingView& NewView)
     LastShownSeconds = INDEX_NONE;
     LocalFinishTime = GetWorld()->GetTimeSeconds() + View.TimeRemaining;
 
+    RecipeText->SetText(View.RecipeHint);
+    RecipeText->SetVisibility(View.RecipeHint.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
     if (CraftScreen)
     {
         CraftScreen->SetVisibility(View.Phase != EBrewingPhase::Ready ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
@@ -186,22 +272,22 @@ void UBrewingWidget::ApplyView(const FBrewingView& NewView)
     {
         RefreshCountdown();
     }
-    else if (View.Phase == EBrewingPhase::Ready)
-    {
-        StatusText->SetText(LOCTEXT("Finished", "제조가 끝났습니다. 제조대에서 완성된 술을 획득할 수 있습니다."));
-    }
     else if (!View.Status.IsEmpty())
     {
         StatusText->SetText(View.Status);
     }
+    else if (View.Phase == EBrewingPhase::Ready)
+    {
+        StatusText->SetText(LOCTEXT("Finished", "제조가 끝났습니다."));
+    }
     else if (View.Inventory.IsEmpty() && !View.bCanStart)
     {
-        StatusText->SetText(LOCTEXT("Empty", "인벤토리에 넣을 재료가 없습니다."));
+        StatusText->SetText(LOCTEXT("Empty", "올릴 수 있는 재료가 없습니다. 조합에 필요한 재료를 가져오세요."));
     }
     else
     {
         StatusText->SetText(View.bCanStart ? LOCTEXT("CanStart", "제조를 시작할 수 있습니다.")
-            : LOCTEXT("Pick", "인벤토리에서 올릴 재료를 선택해 주세요."));
+            : LOCTEXT("Pick", "제조대에 올릴 재료를 누르세요."));
     }
 }
 
@@ -238,7 +324,10 @@ void UBrewingWidget::RefreshInventory()
 void UBrewingWidget::RefreshButtons()
 {
     const bool bSelecting = !bRequestPending && View.Phase == EBrewingPhase::Selecting;
+    const bool bReady = View.Phase == EBrewingPhase::Ready;
     InventorySlots->SetIsEnabled(bSelecting);
+    CollectButton->SetVisibility(bReady ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+    CollectButton->SetIsEnabled(bReady && !bRequestPending);
     if (StartButton)
     {
         StartButton->SetIsEnabled(bSelecting && View.bCanStart);
@@ -262,6 +351,13 @@ void UBrewingWidget::RefreshCountdown()
 void UBrewingWidget::NativeTick(const FGeometry& Geometry, const float DeltaSeconds)
 {
     Super::NativeTick(Geometry, DeltaSeconds);
+    for (const auto& Entry : HiddenGameplayWidgets)
+    {
+        if (UUserWidget* Hud = Entry.Key.Get(); Hud && Hud->GetVisibility() != ESlateVisibility::Collapsed)
+        {
+            Hud->SetVisibility(ESlateVisibility::Collapsed);
+        }
+    }
     if (View.Phase == EBrewingPhase::Brewing)
     {
         RefreshCountdown();
@@ -299,6 +395,14 @@ void UBrewingWidget::Return()
 void UBrewingWidget::Close()
 {
     Submit(EBrewingAction::Close);
+}
+
+void UBrewingWidget::Collect()
+{
+    if (View.Phase == EBrewingPhase::Ready)
+    {
+        Submit(EBrewingAction::Collect);
+    }
 }
 
 void UBrewingWidget::Submit(const EBrewingAction Action, const FBrewingItemView& Item)

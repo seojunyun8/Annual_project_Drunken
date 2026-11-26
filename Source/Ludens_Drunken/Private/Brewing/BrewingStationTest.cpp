@@ -158,8 +158,31 @@ bool FBrewingStationTest::RunTest(const FString& Parameters)
         TestFalse(TEXT("Ingredient display is consumed after result spawns"), Display.IsValid());
     }
     TestTrue(TEXT("Ingredients were cleared"), Table->Staged.IsEmpty());
-    Table->Result->Destroy();
-    TestTrue(TEXT("Removing the result resets the station"), Table->Phase == EBrewingPhase::Selecting && !Table->Result);
+    const TWeakObjectPtr<AActor> ReadyResult = Table->Result.Get();
+    FBrewingItemView SpareBottle;
+    FInstancedStruct SpareBottleData;
+    if (!TestTrue(TEXT("Result is available after reopening with a full inventory"),
+        BrewingInventory::ReadSlot(*Inventory, InitialItems[0].Slot, SpareBottle, &SpareBottleData)
+        && BrewingInventory::AddItem(*Inventory, SpareBottleData)
+        && BrewingInventory::AddItem(*Inventory, SpareBottleData)
+        && Table->Open(*Controller, 2)))
+    {
+        return false;
+    }
+    Table->CollectResult(*Controller);
+    TestTrue(TEXT("A full inventory leaves the same result on the table"),
+        ReadyResult.IsValid() && Table->Result == ReadyResult.Get() && Table->Phase == EBrewingPhase::Ready);
+
+    TestTrue(TEXT("A slot becomes available for collection"), BrewingInventory::RemoveItem(*Inventory, Bottle.Slot));
+    Table->CollectResult(*Controller);
+    TestFalse(TEXT("Collect removes the world item"), ReadyResult.IsValid());
+    TestTrue(TEXT("Collect resets the station"), Table->Phase == EBrewingPhase::Selecting && !Table->Result);
+    Table->CollectResult(*Controller);
+    const TArray<FBrewingItemView> FinalItems = BrewingInventory::ReadSlots(*Inventory);
+    TestEqual(TEXT("The result is awarded once"), FinalItems.FilterByPredicate([](const FBrewingItemView& Item)
+    {
+        return Item.Id == FName(TEXT("BrewedAlcohol"));
+    }).Num(), 1);
     return true;
 }
 

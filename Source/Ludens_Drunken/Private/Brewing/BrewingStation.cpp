@@ -9,11 +9,24 @@
 #include "Housework/DrunkenPlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "UObject/StructOnScope.h"
+#include "UObject/UnrealType.h"
 
 #define LOCTEXT_NAMESPACE "BrewingStation"
 
 namespace
 {
+    FText GetRecipeItemName(const TSubclassOf<AActor> ItemClass, const FName ItemId = NAME_None)
+    {
+        const AActor* Defaults = ItemClass.GetDefaultObject();
+        const FBrewingItemView Item = Defaults ? BrewingInventory::ReadWorldItem(*Defaults) : FBrewingItemView{};
+        if (!ItemId.IsNone() && ItemId != Item.Id)
+        {
+            return FText::FromName(ItemId);
+        }
+        return Item.Name.IsEmpty() ? FText::FromName(Item.Id) : Item.Name;
+    }
+
     const UStaticMeshComponent* FindItemMesh(const TSubclassOf<AActor> Class)
     {
         TArray<const UStaticMeshComponent*> Meshes;
@@ -353,6 +366,33 @@ void ABrewingStation::OnResultRemoved(AActor* DestroyedActor)
     }
 }
 
+void ABrewingStation::CollectResult(ADrunkenPlayerController& Controller)
+{
+    if (!IsSessionValid(Controller) || Phase != EBrewingPhase::Ready || !IsValid(Result))
+    {
+        SendView();
+        return;
+    }
+
+    APawn* Pawn = Controller.GetPawn();
+    UFunction* Pickup = Result->FindFunction(TEXT("Interact"));
+    const FObjectProperty* Interactor = Pickup ? FindFProperty<FObjectProperty>(Pickup, TEXT("Interactor")) : nullptr;
+    if (!Interactor || !Pawn->IsA(Interactor->PropertyClass))
+    {
+        SendView(LOCTEXT("CannotCollect", "완성된 술을 획득할 수 없습니다."));
+        return;
+    }
+
+    // Use the same Blueprint inventory and pickup logic as the world interaction key.
+    FStructOnScope Parameters(Pickup);
+    Interactor->SetObjectPropertyValue_InContainer(Parameters.GetStructMemory(), Pawn);
+    Result->ProcessEvent(Pickup, Parameters.GetStructMemory());
+    if (Phase == EBrewingPhase::Ready)
+    {
+        SendView(LOCTEXT("PickupFailed", "완성된 술을 획득하지 못했습니다. 인벤토리에 빈 칸이 있는지 확인하세요."));
+    }
+}
+
 void ABrewingStation::SendView(const FText& Status)
 {
     ADrunkenPlayerController* Controller = SessionOwner.Get();
@@ -369,8 +409,32 @@ void ABrewingStation::SendView(const FText& Status)
     {
         if (const UActorComponent* Inventory = BrewingInventory::FindComponent(Controller->GetPawn()))
         {
-            View.Inventory = BrewingInventory::ReadSlots(*Inventory);
+            for (const FBrewingItemView& Item : BrewingInventory::ReadSlots(*Inventory))
+            {
+                if (FindRecipe(&Item, false) != INDEX_NONE)
+                {
+                    View.Inventory.Add(Item);
+                }
+            }
         }
+        TArray<FText> RecipeLines;
+        for (const FBrewingRecipe& Recipe : Recipes)
+        {
+            if (!Recipe.ResultClass || Recipe.Ingredients.IsEmpty() || Recipe.Ingredients.Num() > MaxIngredients)
+            {
+                continue;
+            }
+            TArray<FText> IngredientNames;
+            IngredientNames.Reserve(Recipe.Ingredients.Num());
+            for (const FBrewingIngredient& Ingredient : Recipe.Ingredients)
+            {
+                IngredientNames.Add(GetRecipeItemName(Ingredient.ItemClass, Ingredient.ItemId));
+            }
+            RecipeLines.Add(FText::Format(LOCTEXT("Recipe", "{0} → {1}"),
+                FText::Join(LOCTEXT("IngredientSeparator", " + "), IngredientNames),
+                GetRecipeItemName(Recipe.ResultClass)));
+        }
+        View.RecipeHint = FText::Join(FText::FromString(TEXT("\n")), RecipeLines);
         View.bCanStart = FindRecipe(nullptr, true) != INDEX_NONE;
     }
     else if (Phase == EBrewingPhase::Brewing)
