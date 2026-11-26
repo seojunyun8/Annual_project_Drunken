@@ -6,11 +6,20 @@
       <FileRef
          location = "group:Intermediate/ProjectFiles/UnrealEditor (Mac).xcodeproj">
       </FileRef>
+      <FileRef
+         location = "group:Intermediate/ProjectFiles/UnrealGame (Mac).xcodeproj">
+      </FileRef>
    </Group>
    <Group
       location = "container:"      name = "Games">
       <Group
          location = "container:"      name = "Ludens_Drunken">
+         <FileRef
+            location = "group:Intermediate/ProjectFiles/Ludens_Drunken (Mac).xcodeproj">
+         </FileRef>
+         <FileRef
+            location = "group:Intermediate/ProjectFiles/Ludens_DrunkenEditor (Mac).xcodeproj">
+         </FileRef>
       </Group>
    </Group>
    <Group
