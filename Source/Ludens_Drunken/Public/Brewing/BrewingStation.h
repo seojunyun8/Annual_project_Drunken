@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Brewing/BrewingTypes.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "StructUtils/InstancedStruct.h"
 #include "BrewingStation.generated.h"
 
@@ -10,6 +11,7 @@ class ABrewingDisplayItem;
 class ADrunkenPlayerController;
 class APlayerState;
 class APawn;
+class UBoxComponent;
 class UStaticMeshComponent;
 
 USTRUCT()
@@ -48,11 +50,13 @@ public:
     bool IsSessionValid(const ADrunkenPlayerController& Controller) const;
     void Release(const ADrunkenPlayerController& Controller);
     void PlaceIngredient(ADrunkenPlayerController& Controller, int32 Slot, FName Id, TSubclassOf<AActor> ItemClass);
+    void ReturnIngredient(ADrunkenPlayerController& Controller, int32 Slot, FName Id, TSubclassOf<AActor> ItemClass);
     void ReturnIngredients(ADrunkenPlayerController& Controller);
     void StartBrewing(ADrunkenPlayerController& Controller);
     void CollectResult(ADrunkenPlayerController& Controller);
 
 protected:
+    void BeginPlay() override;
     void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
@@ -60,11 +64,13 @@ private:
     friend class FBrewingStationTest;
 #endif
 
-    static constexpr int32 MaxIngredients = 3;
-
     bool IsInReach(const APawn& Pawn) const;
     UStaticMeshComponent* FindWorkSurface() const;
     FTransform GetDisplayTransform(int32 Slot) const;
+    int32 FindAimedIngredient(const APawn& Pawn) const;
+    bool TryReturnIngredient(UActorComponent& Inventory, int32 Index);
+    void UpdateStagedSlots();
+    void RestoreBrewingMovement();
     int32 FindRecipe(const FBrewingItemView* NextItem, bool bExact) const;
     void SendView(const FText& Status = FText::GetEmpty());
     void FinishBrewing();
@@ -72,11 +78,17 @@ private:
     UFUNCTION()
     void OnResultRemoved(AActor* DestroyedActor);
 
+    UFUNCTION()
+    void UpdateIngredientTargets();
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Brewing", meta = (AllowPrivateAccess = "true"))
     TArray<FBrewingRecipe> Recipes;
 
     UPROPERTY(EditAnywhere, Category = "Brewing")
     FName WorkSurfaceComponent = TEXT("SM_BarTableTable");
+
+    UPROPERTY(EditDefaultsOnly, Category = "Brewing")
+    TObjectPtr<UStaticMesh> IngredientSlotMesh;
 
     UPROPERTY(EditAnywhere, Category = "Brewing", meta = (ClampMin = "1.0"))
     float InteractionRange = 330.0f;
@@ -90,10 +102,21 @@ private:
     UPROPERTY(Transient, Replicated)
     TObjectPtr<APlayerState> ActivePlayer;
 
+    UPROPERTY(Transient, ReplicatedUsing = UpdateIngredientTargets)
+    uint8 StagedSlots = 0;
+
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UBoxComponent>> IngredientTargets;
+
+    UPROPERTY(Transient, ReplicatedUsing = UpdateIngredientTargets)
+    EBrewingPhase Phase = EBrewingPhase::Selecting;
+
     TWeakObjectPtr<ADrunkenPlayerController> SessionOwner;
     TWeakObjectPtr<APawn> SessionPawn;
+    TWeakObjectPtr<UCharacterMovementComponent> BrewingMovement;
+    EMovementMode SavedMovementMode = MOVE_None;
+    uint8 SavedCustomMovementMode = 0;
     FTimerHandle Timer;
-    EBrewingPhase Phase = EBrewingPhase::Selecting;
     int32 ActiveSession = 0;
     int32 ActiveRecipe = INDEX_NONE;
 

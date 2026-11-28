@@ -1,5 +1,7 @@
 #include "Housework/HouseworkWidgetBase.h"
 
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -13,7 +15,6 @@
 #include "Housework/HouseworkNativeBase.h"
 #include "InputCoreTypes.h"
 #include "TimerManager.h"
-#include "Blueprint/WidgetTree.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -118,6 +119,10 @@ void UHouseworkWidgetBase::NativeConstruct()
 
 void UHouseworkWidgetBase::NativeDestruct()
 {
+    if (bDishwashingScrubbing)
+    {
+        SetAllDishesScrubbing(false);
+    }
     if (UWorld* World = GetWorld())
     {
         World->GetTimerManager().ClearTimer(CookingMemoryTimer);
@@ -432,11 +437,11 @@ void UHouseworkWidgetBase::FinishCookingSuccess()
 
 void UHouseworkWidgetBase::InitializeDishwashing()
 {
-    DishWidgets.Reset();
-    for (int32 Index = 1; Index <= 8; ++Index)
+    TArray<UWidget*> Widgets;
+    WidgetTree->GetAllWidgets(Widgets);
+    for (UWidget* Widget : Widgets)
     {
-        const FName WidgetName(*FString::Printf(TEXT("WBP_DishImage_%d"), Index));
-        if (UHouseworkDishImageWidget* Dish = Cast<UHouseworkDishImageWidget>(GetWidgetFromName(WidgetName)))
+        if (UHouseworkDishImageWidget* Dish = Cast<UHouseworkDishImageWidget>(Widget))
         {
             DishWidgets.Add(Dish);
             Dish->OnDishClearedNative.AddUObject(this, &UHouseworkWidgetBase::HandleDishCleared);
@@ -447,6 +452,10 @@ void UHouseworkWidgetBase::InitializeDishwashing()
         return;
     }
     bDishwashingMode = true;
+    if (UWidget* Scrubber = GetWidgetFromName(TEXT("Scrubber")))
+    {
+        Scrubber->SetVisibility(ESlateVisibility::HitTestInvisible);
+    }
     CompletedDishCount = 0;
     HouseworkWidgetNative::WriteInt(this, TEXT("CompletedDishCount"), 0);
     HouseworkWidgetNative::WriteInt(this, TEXT("TotalDishCount"), DishWidgets.Num());
@@ -454,6 +463,7 @@ void UHouseworkWidgetBase::InitializeDishwashing()
 
 void UHouseworkWidgetBase::SetAllDishesScrubbing(const bool bScrubbing)
 {
+    bDishwashingScrubbing = bScrubbing;
     for (const TWeakObjectPtr<UHouseworkDishImageWidget>& Dish : DishWidgets)
     {
         if (Dish.IsValid())
@@ -464,6 +474,17 @@ void UHouseworkWidgetBase::SetAllDishesScrubbing(const bool bScrubbing)
     HouseworkWidgetNative::WriteBool(this, TEXT("IsScrubbing"), bScrubbing);
 }
 
+void UHouseworkWidgetBase::ScrubDishesAt(const FVector2D& ScreenPosition)
+{
+    for (const TWeakObjectPtr<UHouseworkDishImageWidget>& Entry : DishWidgets)
+    {
+        if (UHouseworkDishImageWidget* Dish = Entry.Get())
+        {
+            Dish->ScrubAtScreenPosition(ScreenPosition);
+        }
+    }
+}
+
 void UHouseworkWidgetBase::HandleDishCleared(UHouseworkDishImageWidget* Dish)
 {
     ++CompletedDishCount;
@@ -472,7 +493,11 @@ void UHouseworkWidgetBase::HandleDishCleared(UHouseworkDishImageWidget* Dish)
     {
         bDishwashingCompleted = true;
         SetAllDishesScrubbing(false);
-        NotifyHouseworkCompleted();
+        // Finish on the owning world tick after Slate delivers the final stroke.
+        if (UWorld* World = GetWorld())
+        {
+            World->GetTimerManager().SetTimerForNextTick(this, &UHouseworkWidgetBase::NotifyHouseworkCompleted);
+        }
     }
 }
 
@@ -648,26 +673,47 @@ void UHouseworkWidgetBase::CheckLaundryClothInside(UHouseworkClothWidget* Cloth)
     }
 }
 
-FReply UHouseworkWidgetBase::NativeOnMouseButtonDown(
+FReply UHouseworkWidgetBase::NativeOnPreviewMouseButtonDown(
     const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-    if (bDishwashingMode && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+    if (bDishwashingMode && !bDishwashingCompleted && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
     {
         SetAllDishesScrubbing(true);
+        ScrubDishesAt(InMouseEvent.GetScreenSpacePosition());
         return FReply::Handled().CaptureMouse(TakeWidget());
     }
-    return Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);
+    return Super::NativeOnPreviewMouseButtonDown(InGeometry, InMouseEvent);
 }
 
 FReply UHouseworkWidgetBase::NativeOnMouseButtonUp(
     const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-    if (bDishwashingMode)
+    if (bDishwashingScrubbing && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
     {
         SetAllDishesScrubbing(false);
         return FReply::Handled().ReleaseMouseCapture();
     }
     return Super::NativeOnMouseButtonUp(InGeometry, InMouseEvent);
+}
+
+FReply UHouseworkWidgetBase::NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+    if (bDishwashingScrubbing)
+    {
+        // Slate delivers drag events to the widget that captured the mouse.
+        ScrubDishesAt(InMouseEvent.GetScreenSpacePosition());
+        return FReply::Handled();
+    }
+    return Super::NativeOnMouseMove(InGeometry, InMouseEvent);
+}
+
+void UHouseworkWidgetBase::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
+{
+    if (bDishwashingScrubbing)
+    {
+        SetAllDishesScrubbing(false);
+    }
+    Super::NativeOnMouseCaptureLost(CaptureLostEvent);
 }
 
 void UHouseworkWidgetBase::NativeTick(const FGeometry& MyGeometry, const float InDeltaTime)
@@ -678,12 +724,11 @@ void UHouseworkWidgetBase::NativeTick(const FGeometry& MyGeometry, const float I
     {
         UWidget* Scrubber = GetWidgetFromName(TEXT("Scrubber"));
         UCanvasPanelSlot* ScrubberSlot = Scrubber ? Cast<UCanvasPanelSlot>(Scrubber->Slot) : nullptr;
-        APlayerController* Controller = GetOwningPlayer();
-        float MouseX = 0.0f;
-        float MouseY = 0.0f;
-        if (ScrubberSlot && Controller && Controller->GetMousePosition(MouseX, MouseY))
+        if (ScrubberSlot && Scrubber->GetParent())
         {
-            ScrubberSlot->SetPosition(MyGeometry.AbsoluteToLocal(FVector2D(MouseX, MouseY)));
+            const FGeometry& CanvasGeometry = Scrubber->GetParent()->GetCachedGeometry();
+            const FVector2D CursorPosition = CanvasGeometry.AbsoluteToLocal(UWidgetLayoutLibrary::GetMousePositionOnPlatform());
+            ScrubberSlot->SetPosition(CursorPosition - CanvasGeometry.GetLocalSize() * ScrubberSlot->GetAnchors().Minimum);
         }
     }
 

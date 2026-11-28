@@ -8,6 +8,8 @@ class UStaticMesh;
 class UTexture2D;
 class UUserWidget;
 
+inline constexpr int32 BrewingIngredientSlotCount = 3;
+
 UENUM()
 enum class EBrewingPhase : uint8
 {
@@ -23,7 +25,8 @@ enum class EBrewingAction : uint8
     Return,
     Start,
     Close,
-    Collect
+    Collect,
+    ReturnIngredient
 };
 
 USTRUCT(BlueprintType)

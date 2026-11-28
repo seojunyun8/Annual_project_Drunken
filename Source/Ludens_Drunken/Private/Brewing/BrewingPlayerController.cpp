@@ -78,6 +78,9 @@ void ADrunkenPlayerController::ServerBrewingAction_Implementation(const int32 Se
         case EBrewingAction::Return:
             Station->ReturnIngredients(*this);
             break;
+        case EBrewingAction::ReturnIngredient:
+            Station->ReturnIngredient(*this, Slot, Id, ItemClass);
+            break;
         case EBrewingAction::Start:
             Station->StartBrewing(*this);
             break;

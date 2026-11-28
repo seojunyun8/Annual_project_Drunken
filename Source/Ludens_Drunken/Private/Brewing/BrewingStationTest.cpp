@@ -4,10 +4,12 @@
 
 #include "BrewingDisplayItem.h"
 #include "BrewingInventory.h"
+#include "Camera/CameraComponent.h"
 #include "Components/ActorComponent.h"
+#include "Components/BoxComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
-#include "GameFramework/Pawn.h"
+#include "GameFramework/Character.h"
 #include "Housework/DrunkenPlayerController.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -24,10 +26,12 @@ bool FBrewingStationTest::RunTest(const FString& Parameters)
         TEXT("/Game/Blueprints/Interactables/BP_BarTable.BP_BarTable_C"));
     UClass* PawnClass = LoadClass<APawn>(nullptr,
         TEXT("/Game/FirstPerson/Blueprints/BP_DrinkerCharacter.BP_DrinkerCharacter_C"));
+    UClass* BlockerClass = LoadClass<APawn>(nullptr,
+        TEXT("/Game/FirstPerson/Blueprints/BP_BlockerCharacter.BP_BlockerCharacter_C"));
     UClass* Interface = LoadClass<UInterface>(nullptr,
         TEXT("/Game/Blueprints/Interface/BPI_Interactable.BPI_Interactable_C"));
     if (!TestTrue(TEXT("Saved station implements the existing interaction interface"),
-        TableClass && Interface && TableClass->ImplementsInterface(Interface) && PawnClass))
+        TableClass && Interface && TableClass->ImplementsInterface(Interface) && PawnClass && BlockerClass))
     {
         return false;
     }
@@ -58,6 +62,15 @@ bool FBrewingStationTest::RunTest(const FString& Parameters)
         return false;
     }
     Controller->Possess(Pawn);
+    ADrunkenPlayerController* BlockerController = World->SpawnActor<ADrunkenPlayerController>();
+    APawn* Blocker = World->SpawnActor<APawn>(BlockerClass, FVector(-150.0, 0.0, 0.0), FRotator::ZeroRotator);
+    if (!TestTrue(TEXT("Blocker and controller spawn"), Blocker && BlockerController))
+    {
+        return false;
+    }
+    BlockerController->Possess(Blocker);
+    TestFalse(TEXT("A Blocker cannot open the station"), Table->Open(*BlockerController, 1));
+    TestTrue(TEXT("A Blocker sees no brewing interaction prompt"), Table->GetBrewingInteractionText(Blocker).IsEmpty());
     if (!TestTrue(TEXT("Station can be reserved with the real inventory component"), Table->Open(*Controller, 1))
         || !TestTrue(TEXT("Station replicates"), Table->GetIsReplicated())
         || !TestTrue(TEXT("Work surface and default recipe exist"),
@@ -123,6 +136,46 @@ bool FBrewingStationTest::RunTest(const FString& Parameters)
 
     Table->PlaceIngredient(*Controller, Bottle.Slot, Bottle.Id, Bottle.ItemClass);
     Table->PlaceIngredient(*Controller, Lemon.Slot, Lemon.Id, Lemon.ItemClass);
+    Table->ReturnIngredient(*Controller, 0, Lemon.Id, Lemon.ItemClass);
+    TestEqual(TEXT("A stale UI slot cannot return a different ingredient"), Table->Staged.Num(), 2);
+    Table->ReturnIngredient(*Controller, 1, Lemon.Id, Lemon.ItemClass);
+    TestTrue(TEXT("A slot click returns only the selected ingredient"),
+        Table->Staged.Num() == 1 && Table->Staged[0].View.Id == Bottle.Id
+        && BrewingInventory::ReadSlot(*Inventory, Bottle.Slot, RemainingItem) && RemainingItem.Id == Lemon.Id);
+
+    if (!TestTrue(TEXT("The occupied world slot has a visibility target"),
+        Table->IngredientTargets.IsValidIndex(0) && Table->IngredientTargets[0]
+        && Table->IngredientTargets[0]->IsQueryCollisionEnabled()))
+    {
+        return false;
+    }
+    const FVector Target = Table->IngredientTargets[0]->GetComponentLocation();
+    const FVector PreviousLocation = Pawn->GetActorLocation();
+    Pawn->SetActorLocation(Target + FVector(0, 0, 120), false, nullptr, ETeleportType::TeleportPhysics);
+    const UCameraComponent* Camera = Pawn->FindComponentByClass<UCameraComponent>();
+    const FVector Eye = Camera ? Camera->GetComponentLocation() : Pawn->GetPawnViewLocation();
+    Controller->SetControlRotation((Target - Eye).Rotation());
+    Table->Release(*Controller);
+    Table->InteractWithBrewingStation(Pawn);
+    TestTrue(TEXT("E on the staged world ingredient returns it without opening the station"),
+        Table->Staged.IsEmpty() && !Table->SessionOwner.IsValid());
+    Pawn->SetActorLocation(PreviousLocation, false, nullptr, ETeleportType::TeleportPhysics);
+    if (!TestTrue(TEXT("The station can reopen after a world ingredient return"), Table->Open(*Controller, 2)))
+    {
+        return false;
+    }
+
+    const TArray<FBrewingItemView> RestoredItems = BrewingInventory::ReadSlots(*Inventory);
+    if (!TestEqual(TEXT("All inventory items were returned"), RestoredItems.Num(), 3))
+    {
+        return false;
+    }
+    const FBrewingItemView& RestoredLemon = RestoredItems[1];
+    const FBrewingItemView& RestoredBottle = RestoredItems[2];
+    TestEqual(TEXT("The individually returned lemon retains its identity"), RestoredLemon.Id, Lemon.Id);
+    TestEqual(TEXT("The world-returned bottle retains its identity"), RestoredBottle.Id, Bottle.Id);
+    Table->PlaceIngredient(*Controller, RestoredBottle.Slot, RestoredBottle.Id, RestoredBottle.ItemClass);
+    Table->PlaceIngredient(*Controller, RestoredLemon.Slot, RestoredLemon.Id, RestoredLemon.ItemClass);
     if (!TestEqual(TEXT("Both ingredients stage successfully"), Table->Staged.Num(), 2))
     {
         return false;
@@ -134,13 +187,19 @@ bool FBrewingStationTest::RunTest(const FString& Parameters)
         Displays.Add(Ingredient.Display.Get());
     }
 
+    UCharacterMovementComponent* Movement = CastChecked<ACharacter>(Pawn)->GetCharacterMovement();
+    Movement->SetMovementMode(MOVE_Flying);
     Table->StartBrewing(*Controller);
     if (!TestTrue(TEXT("Recipe starts its timer"), Table->Phase == EBrewingPhase::Brewing
         && World->GetTimerManager().IsTimerActive(Table->Timer)))
     {
         return false;
     }
+    TestTrue(TEXT("Brewing disables character movement on the authority"), Movement->MovementMode == MOVE_None);
+    Table->ReturnIngredient(*Controller, 0, Bottle.Id, Bottle.ItemClass);
+    TestEqual(TEXT("A brewing ingredient cannot be removed"), Table->Staged.Num(), 2);
     Table->Release(*Controller);
+    TestTrue(TEXT("Closing the station keeps movement disabled during brewing"), Movement->MovementMode == MOVE_None);
     ++GFrameCounter;
     World->GetTimerManager().Tick(0.0f);
     ++GFrameCounter;
@@ -151,6 +210,7 @@ bool FBrewingStationTest::RunTest(const FString& Parameters)
     {
         return false;
     }
+    TestTrue(TEXT("Finishing restores the previous movement mode"), Movement->MovementMode == MOVE_Flying);
     TestEqual(TEXT("Result preserves its own inventory identity"),
         BrewingInventory::ReadWorldItem(*Table->Result).Id, FName(TEXT("BrewedAlcohol")));
     for (const TWeakObjectPtr<ABrewingDisplayItem>& Display : Displays)
@@ -165,7 +225,7 @@ bool FBrewingStationTest::RunTest(const FString& Parameters)
         BrewingInventory::ReadSlot(*Inventory, InitialItems[0].Slot, SpareBottle, &SpareBottleData)
         && BrewingInventory::AddItem(*Inventory, SpareBottleData)
         && BrewingInventory::AddItem(*Inventory, SpareBottleData)
-        && Table->Open(*Controller, 2)))
+        && Table->Open(*Controller, 3)))
     {
         return false;
     }

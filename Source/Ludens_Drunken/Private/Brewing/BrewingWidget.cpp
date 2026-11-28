@@ -42,10 +42,12 @@ namespace
     }
 }
 
-void UBrewingSlotButton::BindSlot(UBrewingWidget& Widget, const int32 Index)
+void UBrewingSlotButton::BindSlot(UBrewingWidget& Widget, const EBrewingAction Action, const int32 SlotIndex)
 {
     OwnerWidget = &Widget;
-    SlotIndex = Index;
+    SlotAction = Action;
+    ItemSlot = SlotIndex;
+    InitIsFocusable(false);
     OnClicked.AddDynamic(this, &UBrewingSlotButton::ClickSlot);
 }
 
@@ -53,7 +55,7 @@ void UBrewingSlotButton::ClickSlot()
 {
     if (UBrewingWidget* Widget = OwnerWidget.Get())
     {
-        Widget->PlaceInventoryItem(SlotIndex);
+        Widget->SelectItemSlot(SlotAction, ItemSlot);
     }
 }
 
@@ -112,36 +114,30 @@ void UBrewingWidget::NativeOnInitialized()
         }
         for (const FName Name : { FName(TEXT("WBP_CraftSlot")), FName(TEXT("WBP_CraftSlot_1")), FName(TEXT("WBP_CraftSlot_2")) })
         {
-            const UUserWidget* CraftSlot = Cast<UUserWidget>(CraftScreen->GetWidgetFromName(Name));
-            StagedIcons.Add(CraftSlot ? Cast<UImage>(CraftSlot->GetWidgetFromName(TEXT("Img_Slot"))) : nullptr);
+            if (UWidget* CraftSlot = CraftScreen->GetWidgetFromName(Name))
+            {
+                CraftSlot->SetVisibility(ESlateVisibility::Collapsed);
+            }
         }
     }
     if (ResultScreen)
     {
         ResultIcon = Cast<UImage>(ResultScreen->GetWidgetFromName(TEXT("Img_Result")));
-        if (UButton* Confirm = Cast<UButton>(ResultScreen->GetWidgetFromName(TEXT("Btn_OK"))))
+        if (UWidget* Confirm = ResultScreen->GetWidgetFromName(TEXT("Btn_OK")))
         {
-            Confirm->OnClicked.AddDynamic(this, &UBrewingWidget::Close);
+            Confirm->SetVisibility(ESlateVisibility::Collapsed);
         }
     }
 
-    UButton* CloseButton = WidgetTree->ConstructWidget<UButton>();
-    CloseButton->AddChild(MakeLabel(*WidgetTree, LOCTEXT("Close", "닫기"), 20));
-    CloseButton->OnClicked.AddDynamic(this, &UBrewingWidget::Close);
-    UOverlaySlot* CloseSlot = Root->AddChildToOverlay(CloseButton);
-    CloseSlot->SetHorizontalAlignment(HAlign_Right);
-    CloseSlot->SetVerticalAlignment(VAlign_Top);
-    CloseSlot->SetPadding(FMargin(24));
-
     UBorder* Footer = WidgetTree->ConstructWidget<UBorder>();
-    Footer->SetBrushColor(FLinearColor(0.045f, 0.025f, 0.025f, 0.96f));
+    Footer->SetBrushColor(FLinearColor(0.045f, 0.025f, 0.025f, 1.0f));
     Footer->SetPadding(FMargin(22, 12));
     UOverlaySlot* FooterSlot = Root->AddChildToOverlay(Footer);
     FooterSlot->SetHorizontalAlignment(HAlign_Center);
     FooterSlot->SetVerticalAlignment(VAlign_Bottom);
     FooterSlot->SetPadding(FMargin(16, 0, 16, 42));
 
-    Controls = WidgetTree->ConstructWidget<UVerticalBox>();
+    UVerticalBox* Controls = WidgetTree->ConstructWidget<UVerticalBox>();
     USizeBox* PanelSize = WidgetTree->ConstructWidget<USizeBox>();
     PanelSize->SetMinDesiredWidth(340);
     PanelSize->SetMaxDesiredWidth(640);
@@ -152,6 +148,10 @@ void UBrewingWidget::NativeOnInitialized()
     RecipeText->SetColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.81f, 0.53f)));
     RecipeText->SetAutoWrapText(true);
     Controls->AddChildToVerticalBox(RecipeText)->SetPadding(FMargin(0, 0, 0, 6));
+    StagedSlots = WidgetTree->ConstructWidget<UHorizontalBox>();
+    UVerticalBoxSlot* StagedRow = Controls->AddChildToVerticalBox(StagedSlots);
+    StagedRow->SetHorizontalAlignment(HAlign_Center);
+    StagedRow->SetPadding(FMargin(0, 0, 0, 8));
     StatusText = MakeLabel(*WidgetTree, FText::GetEmpty(), 18);
     StatusText->SetAutoWrapText(true);
     Controls->AddChildToVerticalBox(StatusText);
@@ -171,6 +171,10 @@ void UBrewingWidget::NativeOnInitialized()
     UVerticalBoxSlot* CollectSlot = Controls->AddChildToVerticalBox(CollectButton);
     CollectSlot->SetHorizontalAlignment(HAlign_Center);
     CollectSlot->SetPadding(FMargin(0, 8, 0, 0));
+
+    UTextBlock* CloseHint = MakeLabel(*WidgetTree, LOCTEXT("CloseHint", "E · 닫기"), 15);
+    CloseHint->SetVisibility(ESlateVisibility::HitTestInvisible);
+    Controls->AddChildToVerticalBox(CloseHint)->SetPadding(FMargin(0, 8, 0, 0));
 }
 
 void UBrewingWidget::HideGameplayHud()
@@ -253,17 +257,7 @@ void UBrewingWidget::ApplyView(const FBrewingView& NewView)
         ResultScreen->SetVisibility(View.Phase == EBrewingPhase::Ready ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     }
 
-    for (UImage* Icon : StagedIcons)
-    {
-        SetIcon(Icon, nullptr);
-    }
-    for (const FBrewingItemView& Item : View.Ingredients)
-    {
-        if (StagedIcons.IsValidIndex(Item.Slot))
-        {
-            SetIcon(StagedIcons[Item.Slot], Item.Icon);
-        }
-    }
+    RefreshStagedSlots();
     SetIcon(ResultIcon, View.Result.Icon);
     RefreshInventory();
     RefreshButtons();
@@ -298,7 +292,7 @@ void UBrewingWidget::RefreshInventory()
     {
         const FBrewingItemView& Item = View.Inventory[Index];
         UBrewingSlotButton* Button = WidgetTree->ConstructWidget<UBrewingSlotButton>();
-        Button->BindSlot(*this, Index);
+        Button->BindSlot(*this, EBrewingAction::Place, Item.Slot);
         Button->SetToolTipText(Item.Name);
 
         UVerticalBox* ItemBox = WidgetTree->ConstructWidget<UVerticalBox>();
@@ -321,11 +315,65 @@ void UBrewingWidget::RefreshInventory()
     InventorySlots->SetVisibility(View.Inventory.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 }
 
+void UBrewingWidget::RefreshStagedSlots()
+{
+    StagedSlots->ClearChildren();
+    const bool bShowSlots = View.Phase != EBrewingPhase::Ready;
+    StagedSlots->SetVisibility(bShowSlots ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+    if (!bShowSlots)
+    {
+        return;
+    }
+
+    for (int32 SlotIndex = 0; SlotIndex < BrewingIngredientSlotCount; ++SlotIndex)
+    {
+        const FBrewingItemView* Item = View.Ingredients.FindByPredicate(
+            [SlotIndex](const FBrewingItemView& Entry) { return Entry.Slot == SlotIndex; });
+        UBorder* Card = WidgetTree->ConstructWidget<UBorder>();
+        Card->SetBrushColor(Item ? FLinearColor(0.22f, 0.11f, 0.04f, 1.0f) : FLinearColor(0.085f, 0.055f, 0.04f, 1.0f));
+        Card->SetPadding(FMargin(8, 4));
+
+        UVerticalBox* Content = WidgetTree->ConstructWidget<UVerticalBox>();
+        Card->AddChild(Content);
+        USizeBox* IconSize = WidgetTree->ConstructWidget<USizeBox>();
+        IconSize->SetWidthOverride(44);
+        IconSize->SetHeightOverride(44);
+        UImage* Icon = WidgetTree->ConstructWidget<UImage>();
+        Icon->SetColorAndOpacity(FLinearColor::White);
+        SetIcon(Icon, Item ? Item->Icon.Get() : nullptr);
+        IconSize->AddChild(Icon);
+        Content->AddChildToVerticalBox(IconSize)->SetHorizontalAlignment(HAlign_Center);
+        const FText Label = Item ? Item->Name
+            : FText::Format(LOCTEXT("EmptySlot", "재료 칸 {0}"), FText::AsNumber(SlotIndex + 1));
+        Content->AddChildToVerticalBox(MakeLabel(*WidgetTree, Label, 15));
+
+        USizeBox* CardSize = WidgetTree->ConstructWidget<USizeBox>();
+        CardSize->SetWidthOverride(98);
+        if (Item && View.Phase == EBrewingPhase::Selecting)
+        {
+            UBrewingSlotButton* Button = WidgetTree->ConstructWidget<UBrewingSlotButton>();
+            Button->BindSlot(*this, EBrewingAction::ReturnIngredient, SlotIndex);
+            Button->SetToolTipText(LOCTEXT("ReturnIngredient", "이 재료를 인벤토리로 회수"));
+            Button->AddChild(Card);
+            CardSize->AddChild(Button);
+        }
+        else
+        {
+            CardSize->AddChild(Card);
+        }
+        StagedSlots->AddChildToHorizontalBox(CardSize)->SetPadding(FMargin(4, 0));
+    }
+}
+
 void UBrewingWidget::RefreshButtons()
 {
     const bool bSelecting = !bRequestPending && View.Phase == EBrewingPhase::Selecting;
     const bool bReady = View.Phase == EBrewingPhase::Ready;
     InventorySlots->SetIsEnabled(bSelecting);
+    if (View.Phase != EBrewingPhase::Ready)
+    {
+        StagedSlots->SetVisibility(bSelecting ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
+    }
     CollectButton->SetVisibility(bReady ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     CollectButton->SetIsEnabled(bReady && !bRequestPending);
     if (StartButton)
@@ -366,19 +414,28 @@ void UBrewingWidget::NativeTick(const FGeometry& Geometry, const float DeltaSeco
 
 FReply UBrewingWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent)
 {
-    if (KeyEvent.GetKey() == EKeys::Escape)
+    if (KeyEvent.GetKey() == EKeys::E || KeyEvent.GetKey() == EKeys::Escape)
     {
-        Close();
+        if (!KeyEvent.IsRepeat())
+        {
+            Submit(EBrewingAction::Close);
+        }
         return FReply::Handled();
     }
     return Super::NativeOnPreviewKeyDown(Geometry, KeyEvent);
 }
 
-void UBrewingWidget::PlaceInventoryItem(const int32 Index)
+void UBrewingWidget::SelectItemSlot(const EBrewingAction Action, const int32 SlotIndex)
 {
-    if (View.Inventory.IsValidIndex(Index))
+    if (View.Phase != EBrewingPhase::Selecting)
     {
-        Submit(EBrewingAction::Place, View.Inventory[Index]);
+        return;
+    }
+    const TArray<FBrewingItemView>& Items = Action == EBrewingAction::Place ? View.Inventory : View.Ingredients;
+    if (const FBrewingItemView* Item = Items.FindByPredicate(
+        [SlotIndex](const FBrewingItemView& Entry) { return Entry.Slot == SlotIndex; }))
+    {
+        Submit(Action, *Item);
     }
 }
 
@@ -390,11 +447,6 @@ void UBrewingWidget::Start()
 void UBrewingWidget::Return()
 {
     Submit(EBrewingAction::Return);
-}
-
-void UBrewingWidget::Close()
-{
-    Submit(EBrewingAction::Close);
 }
 
 void UBrewingWidget::Collect()

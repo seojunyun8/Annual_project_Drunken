@@ -18,14 +18,15 @@ class UBrewingSlotButton : public UButton
     GENERATED_BODY()
 
 public:
-    void BindSlot(UBrewingWidget& Widget, int32 Index);
+    void BindSlot(UBrewingWidget& Widget, EBrewingAction Action, int32 SlotIndex);
 
 private:
     UFUNCTION()
     void ClickSlot();
 
     TWeakObjectPtr<UBrewingWidget> OwnerWidget;
-    int32 SlotIndex = INDEX_NONE;
+    EBrewingAction SlotAction = EBrewingAction::Place;
+    int32 ItemSlot = INDEX_NONE;
 };
 
 UCLASS()
@@ -39,7 +40,7 @@ public:
     void ApplyView(const FBrewingView& NewView);
     void HideGameplayHud();
     void RestoreGameplayHud();
-    void PlaceInventoryItem(int32 Index);
+    void SelectItemSlot(EBrewingAction Action, int32 SlotIndex);
     int32 GetSession() const { return View.Session; }
 
 protected:
@@ -58,12 +59,10 @@ private:
     UFUNCTION()
     void Collect();
 
-    UFUNCTION()
-    void Close();
-
     void Submit(EBrewingAction Action, const FBrewingItemView& Item = {});
     void RefreshButtons();
     void RefreshInventory();
+    void RefreshStagedSlots();
     void RefreshCountdown();
     void HideGameplayWidget(UWidget* Widget, ULocalPlayer* Player);
 
@@ -77,7 +76,7 @@ private:
     TObjectPtr<UUserWidget> ResultScreen;
 
     UPROPERTY(Transient)
-    TObjectPtr<UVerticalBox> Controls;
+    TObjectPtr<UHorizontalBox> StagedSlots;
 
     UPROPERTY(Transient)
     TObjectPtr<UHorizontalBox> InventorySlots;
@@ -96,9 +95,6 @@ private:
 
     UPROPERTY(Transient)
     TObjectPtr<UButton> CollectButton;
-
-    UPROPERTY(Transient)
-    TArray<TObjectPtr<UImage>> StagedIcons;
 
     UPROPERTY(Transient)
     TObjectPtr<UImage> ResultIcon;

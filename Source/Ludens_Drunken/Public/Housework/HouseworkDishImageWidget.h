@@ -23,13 +23,13 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Housework|Dishwashing")
     void DrawBrushAtPosition(FVector2D BrushUV);
 
+    void ScrubAtScreenPosition(const FVector2D& ScreenPosition);
     bool IsDishCleared() const { return bNativeDishCleared; }
 
     FHouseworkDishClearedNative OnDishClearedNative;
 
 protected:
     virtual void NativeConstruct() override;
-    virtual FReply NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 
 private:
     void InitializeCleanGrid();
@@ -43,6 +43,7 @@ private:
     double BrushSize = 0.06;
     double ClearThreshold = 0.70;
     double DishRadiusUV = 0.48;
+    TOptional<FVector2D> PreviousBrushUV;
     TArray<bool> ValidCells;
     TArray<bool> CleanedCells;
 

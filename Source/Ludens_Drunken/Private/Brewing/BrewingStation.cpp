@@ -2,13 +2,17 @@
 
 #include "BrewingDisplayItem.h"
 #include "BrewingInventory.h"
+#include "Camera/CameraComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
-#include "GameFramework/Pawn.h"
+#include "GameFramework/Character.h"
 #include "Housework/DrunkenPlayerController.h"
+#include "Housework/HouseworkNativeBase.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -75,20 +79,64 @@ bool FBrewingIngredient::Matches(const FBrewingItemView& Item) const
 ABrewingStation::ABrewingStation()
 {
     bReplicates = true;
+    static const ConstructorHelpers::FObjectFinder<UStaticMesh> SlotMesh(
+        TEXT("/Game/StylizedKitchen/Meshes/SM_Placemat.SM_Placemat"));
+    IngredientSlotMesh = SlotMesh.Object;
+}
+
+void ABrewingStation::BeginPlay()
+{
+    Super::BeginPlay();
+    if (!IngredientSlotMesh || !FindWorkSurface() || GetNetMode() == NM_DedicatedServer)
+    {
+        return;
+    }
+
+    const FBox Bounds = IngredientSlotMesh->GetBoundingBox();
+    const FVector Size = Bounds.GetSize();
+    const double Width = FMath::Max(Size.X, Size.Y);
+    if (Width <= UE_SMALL_NUMBER)
+    {
+        return;
+    }
+    FVector Bottom = Bounds.GetCenter();
+    Bottom.Z = Bounds.Min.Z;
+    for (int32 Slot = 0; Slot < BrewingIngredientSlotCount; ++Slot)
+    {
+        FTransform Transform = GetDisplayTransform(Slot);
+        Transform.SetScale3D(FVector(30.0 / Width, 30.0 / Width, 0.5 / FMath::Max(Size.Z, 0.5)));
+        Transform.AddToTranslation(-Transform.TransformVector(Bottom) - FVector(0, 0, 0.6));
+
+        UStaticMeshComponent* Marker = NewObject<UStaticMeshComponent>(this);
+        Marker->SetupAttachment(GetRootComponent());
+        Marker->SetAbsolute(false, true, true);
+        Marker->SetStaticMesh(IngredientSlotMesh);
+        Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Marker->SetCanEverAffectNavigation(false);
+        Marker->SetCastShadow(false);
+        Marker->SetWorldTransform(Transform);
+        Marker->RegisterComponent();
+    }
 }
 
 bool ABrewingStation::CanUseBrewingStation(AActor* Interactor) const
 {
     const APawn* Pawn = Cast<APawn>(Interactor);
     const ADrunkenPlayerController* Controller = Pawn ? Cast<ADrunkenPlayerController>(Pawn->GetController()) : nullptr;
-    return Controller && (!ActivePlayer || ActivePlayer == Controller->PlayerState)
+    return Controller && AHouseworkNativeBase::IsDrinkerCharacter(Pawn)
+        && Phase != EBrewingPhase::Brewing && (!ActivePlayer || ActivePlayer == Controller->PlayerState)
         && (!HasAuthority() || !SessionOwner.IsValid() || SessionOwner.Get() == Controller)
         && IsInReach(*Pawn) && BrewingInventory::FindComponent(Pawn) != nullptr;
 }
 
 FText ABrewingStation::GetBrewingInteractionText(AActor* Interactor) const
 {
-    return CanUseBrewingStation(Interactor) ? LOCTEXT("Interact", "<Bold>[E]</> 제조대 사용하기") : FText::GetEmpty();
+    if (!CanUseBrewingStation(Interactor))
+    {
+        return FText::GetEmpty();
+    }
+    return StagedSlots ? LOCTEXT("InteractWithIngredients", "<Bold>[E]</> 재료 회수 / 제조대 사용")
+        : LOCTEXT("Interact", "<Bold>[E]</> 제조대 사용하기");
 }
 
 void ABrewingStation::InteractWithBrewingStation(AActor* Interactor)
@@ -96,7 +144,19 @@ void ABrewingStation::InteractWithBrewingStation(AActor* Interactor)
     if (HasAuthority() && CanUseBrewingStation(Interactor))
     {
         APawn* Pawn = CastChecked<APawn>(Interactor);
-        CastChecked<ADrunkenPlayerController>(Pawn->GetController())->OpenBrewingStation(*this);
+        ADrunkenPlayerController* Controller = CastChecked<ADrunkenPlayerController>(Pawn->GetController());
+        const int32 Slot = FindAimedIngredient(*Pawn);
+        if (Slot != INDEX_NONE)
+        {
+            const int32 Index = Staged.IndexOfByPredicate([Slot](const FStagedBrewingItem& Item) { return Item.View.Slot == Slot; });
+            if (UActorComponent* Inventory = BrewingInventory::FindComponent(Pawn); Inventory && Index != INDEX_NONE)
+            {
+                const bool bReturned = TryReturnIngredient(*Inventory, Index);
+                SendView(bReturned ? FText::GetEmpty() : LOCTEXT("ReturnFull", "인벤토리에 빈 칸이 없어 재료를 회수할 수 없습니다."));
+            }
+            return;
+        }
+        Controller->OpenBrewingStation(*this);
     }
 }
 
@@ -120,7 +180,7 @@ bool ABrewingStation::IsSessionValid(const ADrunkenPlayerController& Controller)
 {
     const APawn* Pawn = Controller.GetPawn();
     return HasAuthority() && SessionOwner.Get() == &Controller && IsValid(Pawn)
-        && SessionPawn.Get() == Pawn && IsInReach(*Pawn);
+        && SessionPawn.Get() == Pawn && AHouseworkNativeBase::IsDrinkerCharacter(Pawn) && IsInReach(*Pawn);
 }
 
 void ABrewingStation::Release(const ADrunkenPlayerController& Controller)
@@ -169,12 +229,81 @@ FTransform ABrewingStation::GetDisplayTransform(const int32 Slot) const
             const FVector Extent = Bounds.GetExtent();
             const FVector WorldExtent = Extent * Transform.GetScale3D().GetAbs();
             const int32 Axis = WorldExtent.X >= WorldExtent.Y ? 0 : 1;
-            Point[Axis] += (Slot - 1) * Extent[Axis] * 0.55;
+            const double HalfLength = WorldExtent[Axis];
+            const double Spacing = FMath::Min(44.0, HalfLength * 0.65);
+            if (HalfLength > UE_SMALL_NUMBER)
+            {
+                Point[Axis] += (Slot - 1) * Spacing * Extent[Axis] / HalfLength;
+            }
         }
         return FTransform(FRotator(0, GetActorRotation().Yaw, 0),
-            Transform.TransformPosition(Point) + FVector(0, 0, 2.0));
+            Transform.TransformPosition(Point) + FVector(0, 0, 1.0));
     }
-    return FTransform(GetActorRotation(), GetActorLocation() + FVector(0, Slot == INDEX_NONE ? 0 : 24 * (Slot - 1), 90));
+    return FTransform(GetActorRotation(), GetActorTransform().TransformPositionNoScale(
+        FVector(0, Slot == INDEX_NONE ? 0 : 44 * (Slot - 1), 90)));
+}
+
+void ABrewingStation::UpdateIngredientTargets()
+{
+    // The existing interaction trace reports the station for both the table and its ingredient slots.
+    IngredientTargets.SetNum(BrewingIngredientSlotCount);
+    for (int32 Slot = 0; Slot < BrewingIngredientSlotCount; ++Slot)
+    {
+        const bool bOccupied = Phase == EBrewingPhase::Selecting && (StagedSlots & (1 << Slot)) != 0;
+        UBoxComponent* Target = IngredientTargets[Slot];
+        if (!Target && bOccupied)
+        {
+            Target = NewObject<UBoxComponent>(this);
+            IngredientTargets[Slot] = Target;
+            Target->SetupAttachment(GetRootComponent());
+            Target->SetAbsolute(false, true, true);
+            Target->InitBoxExtent(FVector(13.0));
+            Target->SetCollisionResponseToAllChannels(ECR_Ignore);
+            Target->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+            Target->SetGenerateOverlapEvents(false);
+            Target->SetCanEverAffectNavigation(false);
+            Target->SetWorldLocation(GetDisplayTransform(Slot).GetLocation() + FVector(0, 0, 13.0));
+            Target->RegisterComponent();
+        }
+        if (Target)
+        {
+            Target->SetCollisionEnabled(bOccupied ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+        }
+    }
+}
+
+void ABrewingStation::UpdateStagedSlots()
+{
+    StagedSlots = 0;
+    for (const FStagedBrewingItem& Ingredient : Staged)
+    {
+        StagedSlots |= 1 << Ingredient.View.Slot;
+    }
+    UpdateIngredientTargets();
+    ForceNetUpdate();
+}
+
+int32 ABrewingStation::FindAimedIngredient(const APawn& Pawn) const
+{
+    if (StagedSlots == 0)
+    {
+        return INDEX_NONE;
+    }
+
+    const UCameraComponent* Camera = Pawn.FindComponentByClass<UCameraComponent>();
+    const FVector Start = Camera ? Camera->GetComponentLocation() : Pawn.GetPawnViewLocation();
+    const FVector End = Start + Pawn.GetBaseAimRotation().Vector() * InteractionRange;
+    FHitResult Hit;
+    GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility,
+        FCollisionQueryParams(SCENE_QUERY_STAT(BrewingIngredient), false, &Pawn));
+    for (int32 Slot = 0; Slot < IngredientTargets.Num(); ++Slot)
+    {
+        if (IngredientTargets[Slot] && IngredientTargets[Slot] == Hit.GetComponent())
+        {
+            return Slot;
+        }
+    }
+    return INDEX_NONE;
 }
 
 int32 ABrewingStation::FindRecipe(const FBrewingItemView* NextItem, const bool bExact) const
@@ -193,7 +322,7 @@ int32 ABrewingStation::FindRecipe(const FBrewingItemView* NextItem, const bool b
     {
         const FBrewingRecipe& Recipe = Recipes[Index];
         const int32 Count = Recipe.Ingredients.Num();
-        if (Recipe.ResultClass && Count > 0 && Count <= MaxIngredients
+        if (Recipe.ResultClass && Count > 0 && Count <= BrewingIngredientSlotCount
             && (bExact ? Count == Items.Num() : Count >= Items.Num())
             && MatchIngredients(Recipe.Ingredients, Items, 0, 0, nullptr))
         {
@@ -262,7 +391,47 @@ void ABrewingStation::PlaceIngredient(ADrunkenPlayerController& Controller, cons
     }
 
     Staged.Add(MoveTemp(Ingredient));
+    UpdateStagedSlots();
     SendView();
+}
+
+bool ABrewingStation::TryReturnIngredient(UActorComponent& Inventory, const int32 Index)
+{
+    const FStagedBrewingItem& Ingredient = Staged[Index];
+    if (!BrewingInventory::AddItem(Inventory, Ingredient.Data))
+    {
+        return false;
+    }
+    if (IsValid(Ingredient.Display))
+    {
+        Ingredient.Display->Destroy();
+    }
+    Staged.RemoveAt(Index);
+    UpdateStagedSlots();
+    return true;
+}
+
+void ABrewingStation::ReturnIngredient(ADrunkenPlayerController& Controller, const int32 Slot, const FName Id,
+    const TSubclassOf<AActor> ItemClass)
+{
+    UActorComponent* Inventory = BrewingInventory::FindComponent(Controller.GetPawn());
+    if (!Inventory || !IsSessionValid(Controller) || Phase != EBrewingPhase::Selecting)
+    {
+        SendView();
+        return;
+    }
+
+    const int32 Index = Staged.IndexOfByPredicate([Slot, Id, ItemClass](const FStagedBrewingItem& Item)
+    {
+        return Item.View.Slot == Slot && Item.View.Id == Id && Item.View.ItemClass == ItemClass;
+    });
+    if (Index == INDEX_NONE)
+    {
+        SendView();
+        return;
+    }
+    const bool bReturned = TryReturnIngredient(*Inventory, Index);
+    SendView(bReturned ? FText::GetEmpty() : LOCTEXT("ReturnFull", "인벤토리에 빈 칸이 없어 재료를 회수할 수 없습니다."));
 }
 
 void ABrewingStation::ReturnIngredients(ADrunkenPlayerController& Controller)
@@ -274,18 +443,8 @@ void ABrewingStation::ReturnIngredients(ADrunkenPlayerController& Controller)
         return;
     }
 
-    for (int32 Index = 0; Index < Staged.Num();)
+    while (!Staged.IsEmpty() && TryReturnIngredient(*Inventory, 0))
     {
-        const FStagedBrewingItem& Ingredient = Staged[Index];
-        if (!BrewingInventory::AddItem(*Inventory, Ingredient.Data))
-        {
-            break;
-        }
-        if (IsValid(Ingredient.Display))
-        {
-            Ingredient.Display->Destroy();
-        }
-        Staged.RemoveAt(Index);
     }
     SendView(Staged.IsEmpty() ? FText::GetEmpty() : LOCTEXT("InventoryFull", "남은 재료는 제조대에 있습니다. 인벤토리 공간을 비워 주세요."));
 }
@@ -306,15 +465,38 @@ void ABrewingStation::StartBrewing(ADrunkenPlayerController& Controller)
     }
 
     Phase = EBrewingPhase::Brewing;
+    if (ACharacter* Character = Cast<ACharacter>(Controller.GetPawn()))
+    {
+        if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+        {
+            BrewingMovement = Movement;
+            SavedMovementMode = Movement->MovementMode;
+            SavedCustomMovementMode = Movement->CustomMovementMode;
+            Movement->DisableMovement();
+            Character->ForceNetUpdate();
+        }
+    }
+    UpdateStagedSlots();
     const float Duration = Recipes[ActiveRecipe].Duration;
     GetWorldTimerManager().SetTimer(Timer, this, &ABrewingStation::FinishBrewing,
         FMath::IsFinite(Duration) ? FMath::Max(0.1f, Duration) : 5.0f, false);
     SendView();
 }
 
+void ABrewingStation::RestoreBrewingMovement()
+{
+    if (UCharacterMovementComponent* Movement = BrewingMovement.Get(); Movement && Movement->MovementMode == MOVE_None)
+    {
+        Movement->SetMovementMode(SavedMovementMode, SavedCustomMovementMode);
+        Movement->GetOwner()->ForceNetUpdate();
+    }
+    BrewingMovement.Reset();
+}
+
 void ABrewingStation::FinishBrewing()
 {
     check(HasAuthority() && Phase == EBrewingPhase::Brewing && Recipes.IsValidIndex(ActiveRecipe));
+    RestoreBrewingMovement();
     const FBrewingRecipe& Recipe = Recipes[ActiveRecipe];
     const AActor* Defaults = Recipe.ResultClass.GetDefaultObject();
     const FBrewingItemView ResultView = Defaults ? BrewingInventory::ReadWorldItem(*Defaults) : FBrewingItemView{};
@@ -338,6 +520,7 @@ void ABrewingStation::FinishBrewing()
     if (!IsValid(Result))
     {
         Phase = EBrewingPhase::Selecting;
+        UpdateStagedSlots();
         SendView(LOCTEXT("SpawnFailed", "결과물을 놓을 수 없습니다. 재료는 제조대에 남아 있습니다."));
         return;
     }
@@ -353,6 +536,7 @@ void ABrewingStation::FinishBrewing()
     }
     Staged.Reset();
     Phase = EBrewingPhase::Ready;
+    UpdateStagedSlots();
     SendView();
 }
 
@@ -362,6 +546,7 @@ void ABrewingStation::OnResultRemoved(AActor* DestroyedActor)
     {
         Result = nullptr;
         Phase = EBrewingPhase::Selecting;
+        UpdateStagedSlots();
         SendView();
     }
 }
@@ -420,7 +605,7 @@ void ABrewingStation::SendView(const FText& Status)
         TArray<FText> RecipeLines;
         for (const FBrewingRecipe& Recipe : Recipes)
         {
-            if (!Recipe.ResultClass || Recipe.Ingredients.IsEmpty() || Recipe.Ingredients.Num() > MaxIngredients)
+            if (!Recipe.ResultClass || Recipe.Ingredients.IsEmpty() || Recipe.Ingredients.Num() > BrewingIngredientSlotCount)
             {
                 continue;
             }
@@ -457,6 +642,7 @@ void ABrewingStation::EndPlay(const EEndPlayReason::Type EndPlayReason)
     if (HasAuthority())
     {
         GetWorldTimerManager().ClearTimer(Timer);
+        RestoreBrewingMovement();
         if (ADrunkenPlayerController* Controller = SessionOwner.Get())
         {
             Controller->CloseBrewingStation();
@@ -480,6 +666,8 @@ void ABrewingStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(ABrewingStation, ActivePlayer);
+    DOREPLIFETIME(ABrewingStation, StagedSlots);
+    DOREPLIFETIME(ABrewingStation, Phase);
 }
 
 #undef LOCTEXT_NAMESPACE
