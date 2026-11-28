@@ -1,10 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Brewing/BrewingTypes.h"
 #include "GameFramework/PlayerController.h"
 #include "DrunkenPlayerController.generated.h"
 
 class AHouseworkNativeBase;
+class ABrewingStation;
+class UBrewingWidget;
 class UTextBlock;
 class UUserWidget;
 
@@ -23,21 +26,55 @@ class LUDENS_DRUNKEN_API ADrunkenPlayerController : public APlayerController
 public:
     ADrunkenPlayerController();
 
+    void OpenBrewingStation(ABrewingStation& Station);
+    void CloseBrewingStation();
+    void RequestBrewingAction(int32 Session, EBrewingAction Action, const FBrewingItemView& Item = {});
+    const FBrewingScreenClasses& GetBrewingScreens() const { return BrewingScreens; }
+
+    UFUNCTION(Client, Reliable)
+    void ClientShowBrewingView(const FBrewingView& View);
+
+    UFUNCTION(BlueprintCallable, Category = "Brewing")
+    void CloseBrewingForMatchEnd();
+
 protected:
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void OnUnPossess() override;
     virtual void PlayerTick(float DeltaSeconds) override;
-    virtual void SetupInputComponent() override;
+    virtual bool InputKey(const FInputKeyEventArgs& Params) override;
 
 private:
-    void HandleSabotagePressed();
+    UFUNCTION(Server, Reliable)
+    void ServerBrewingAction(int32 Session, EBrewingAction Action, int32 Slot, FName Id, TSubclassOf<AActor> ItemClass);
+
+    UFUNCTION(Client, Reliable)
+    void ClientCloseBrewingView(int32 Session);
+
+    void ValidateBrewingSession();
+    void RemoveBrewingWidget(bool bRestoreInput);
+
+    UPROPERTY(EditDefaultsOnly, Category = "Brewing")
+    FBrewingScreenClasses BrewingScreens;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UBrewingWidget> BrewingWidget;
+
+    TWeakObjectPtr<ABrewingStation> ActiveBrewingStation;
+    int32 BrewingSession = 0;
+    int32 LastClosedBrewingSession = 0;
+    bool bPreviousBrewingMouseCursor = false;
+    bool bBrewingMatchEnded = false;
+
+    bool TryBeginSabotageHold();
     void HandleSabotageReleased();
     void CompleteSabotageHold();
     void EnsureSabotagePromptWidget();
+    void UpdateHouseworkInteractionPrompt();
     void UpdateSabotagePrompt();
     void SetSabotagePromptVisible(bool bVisible);
 
     AHouseworkNativeBase* FindCurrentSabotageTarget() const;
-    bool IsDrinkerPawn(const APawn* CandidatePawn) const;
     bool IsServerSabotageRequestValid(AHouseworkNativeBase* Target, APawn* RequestingPawn) const;
 
     UFUNCTION(Server, Reliable)
