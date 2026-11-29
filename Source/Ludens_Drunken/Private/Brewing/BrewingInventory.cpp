@@ -45,23 +45,6 @@ namespace
     {
         return FindFProperty<FArrayProperty>(Component.GetClass(), SlotsName);
     }
-
-    bool InvokeInventoryFunction(UActorComponent& Component, const FName FunctionName, const FName Parameter,
-        const FInstancedStruct& Data)
-    {
-        UFunction* Function = Component.FindFunction(FunctionName);
-        const FStructProperty* Item = Function ? FindFProperty<FStructProperty>(Function, Parameter) : nullptr;
-        const FBoolProperty* Success = Function ? FindFProperty<FBoolProperty>(Function, TEXT("IsSuccess")) : nullptr;
-        if (!Item || !Success || !Data.IsValid() || Item->Struct != Data.GetScriptStruct())
-        {
-            return false;
-        }
-
-        FStructOnScope Parameters(Function);
-        Item->Struct->CopyScriptStruct(Item->ContainerPtrToValuePtr<void>(Parameters.GetStructMemory()), Data.GetMemory());
-        Component.ProcessEvent(Function, Parameters.GetStructMemory());
-        return Success->GetPropertyValue_InContainer(Parameters.GetStructMemory());
-    }
 }
 
 UActorComponent* FindComponent(const APawn* Pawn)
@@ -139,13 +122,35 @@ FBrewingItemView ReadWorldItem(const AActor& Item)
     return Data ? ReadItem(*Data->Struct, Data->ContainerPtrToValuePtr<void>(&Item)) : FBrewingItemView{};
 }
 
-bool RemoveItem(UActorComponent& Component, const FInstancedStruct& Data)
+bool RemoveItem(UActorComponent& Component, const int32 Slot)
 {
-    return InvokeInventoryFunction(Component, TEXT("RemoveItem"), TEXT("OldItem"), Data);
+    UFunction* Function = Component.FindFunction(TEXT("RemoveItem"));
+    const FIntProperty* SlotIndex = Function ? FindFProperty<FIntProperty>(Function, TEXT("SlotIndex")) : nullptr;
+    const FBoolProperty* Success = Function ? FindFProperty<FBoolProperty>(Function, TEXT("IsSuccess")) : nullptr;
+    if (!SlotIndex || !Success)
+    {
+        return false;
+    }
+
+    FStructOnScope Parameters(Function);
+    SlotIndex->SetPropertyValue_InContainer(Parameters.GetStructMemory(), Slot);
+    Component.ProcessEvent(Function, Parameters.GetStructMemory());
+    return Success->GetPropertyValue_InContainer(Parameters.GetStructMemory());
 }
 
 bool AddItem(UActorComponent& Component, const FInstancedStruct& Data)
 {
-    return InvokeInventoryFunction(Component, TEXT("AddItem"), TEXT("NewItem"), Data);
+    UFunction* Function = Component.FindFunction(TEXT("AddItem"));
+    const FStructProperty* Item = Function ? FindFProperty<FStructProperty>(Function, TEXT("NewItem")) : nullptr;
+    const FBoolProperty* Success = Function ? FindFProperty<FBoolProperty>(Function, TEXT("IsSuccess")) : nullptr;
+    if (!Item || !Success || !Data.IsValid() || Item->Struct != Data.GetScriptStruct())
+    {
+        return false;
+    }
+
+    FStructOnScope Parameters(Function);
+    Item->Struct->CopyScriptStruct(Item->ContainerPtrToValuePtr<void>(Parameters.GetStructMemory()), Data.GetMemory());
+    Component.ProcessEvent(Function, Parameters.GetStructMemory());
+    return Success->GetPropertyValue_InContainer(Parameters.GetStructMemory());
 }
 }

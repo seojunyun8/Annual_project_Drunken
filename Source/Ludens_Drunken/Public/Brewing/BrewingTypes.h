@@ -8,6 +8,8 @@ class UStaticMesh;
 class UTexture2D;
 class UUserWidget;
 
+inline constexpr int32 BrewingIngredientSlotCount = 3;
+
 UENUM()
 enum class EBrewingPhase : uint8
 {
@@ -22,7 +24,9 @@ enum class EBrewingAction : uint8
     Place,
     Return,
     Start,
-    Close
+    Close,
+    Collect,
+    ReturnIngredient
 };
 
 USTRUCT(BlueprintType)
@@ -119,6 +123,9 @@ struct FBrewingView
 
     UPROPERTY()
     FText Status;
+
+    UPROPERTY()
+    FText RecipeHint;
 
     UPROPERTY()
     float TimeRemaining = 0.0f;

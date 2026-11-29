@@ -7,6 +7,7 @@
 
 class UHorizontalBox;
 class UImage;
+class ULocalPlayer;
 class UTextBlock;
 class UVerticalBox;
 class UBrewingWidget;
@@ -17,14 +18,15 @@ class UBrewingSlotButton : public UButton
     GENERATED_BODY()
 
 public:
-    void BindSlot(UBrewingWidget& Widget, int32 Index);
+    void BindSlot(UBrewingWidget& Widget, EBrewingAction Action, int32 SlotIndex);
 
 private:
     UFUNCTION()
     void ClickSlot();
 
     TWeakObjectPtr<UBrewingWidget> OwnerWidget;
-    int32 SlotIndex = INDEX_NONE;
+    EBrewingAction SlotAction = EBrewingAction::Place;
+    int32 ItemSlot = INDEX_NONE;
 };
 
 UCLASS()
@@ -36,11 +38,14 @@ public:
     explicit UBrewingWidget(const FObjectInitializer& ObjectInitializer);
 
     void ApplyView(const FBrewingView& NewView);
-    void PlaceInventoryItem(int32 Index);
+    void HideGameplayHud();
+    void RestoreGameplayHud();
+    void SelectItemSlot(EBrewingAction Action, int32 SlotIndex);
     int32 GetSession() const { return View.Session; }
 
 protected:
     void NativeOnInitialized() override;
+    void NativeDestruct() override;
     void NativeTick(const FGeometry& Geometry, float DeltaSeconds) override;
     FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent) override;
 
@@ -52,12 +57,14 @@ private:
     void Return();
 
     UFUNCTION()
-    void Close();
+    void Collect();
 
     void Submit(EBrewingAction Action, const FBrewingItemView& Item = {});
     void RefreshButtons();
     void RefreshInventory();
+    void RefreshStagedSlots();
     void RefreshCountdown();
+    void HideGameplayWidget(UWidget* Widget, ULocalPlayer* Player);
 
     UPROPERTY()
     TSubclassOf<UUserWidget> InventorySlotClass;
@@ -69,7 +76,7 @@ private:
     TObjectPtr<UUserWidget> ResultScreen;
 
     UPROPERTY(Transient)
-    TObjectPtr<UVerticalBox> Controls;
+    TObjectPtr<UHorizontalBox> StagedSlots;
 
     UPROPERTY(Transient)
     TObjectPtr<UHorizontalBox> InventorySlots;
@@ -78,13 +85,16 @@ private:
     TObjectPtr<UTextBlock> StatusText;
 
     UPROPERTY(Transient)
+    TObjectPtr<UTextBlock> RecipeText;
+
+    UPROPERTY(Transient)
     TObjectPtr<UButton> StartButton;
 
     UPROPERTY(Transient)
     TObjectPtr<UButton> ReturnButton;
 
     UPROPERTY(Transient)
-    TArray<TObjectPtr<UImage>> StagedIcons;
+    TObjectPtr<UButton> CollectButton;
 
     UPROPERTY(Transient)
     TObjectPtr<UImage> ResultIcon;
@@ -92,6 +102,8 @@ private:
     UPROPERTY(Transient)
     FBrewingView View;
 
+    TMap<TWeakObjectPtr<UUserWidget>, ESlateVisibility> HiddenGameplayWidgets;
+    FDelegateHandle GameplayWidgetAddedHandle;
     double LocalFinishTime = 0.0;
     int32 LastShownSeconds = INDEX_NONE;
     bool bRequestPending = false;

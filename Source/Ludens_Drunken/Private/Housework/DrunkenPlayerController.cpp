@@ -1,6 +1,8 @@
 #include "Housework/DrunkenPlayerController.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Brewing/BrewingStation.h"
+#include "Camera/CameraTypes.h"
 #include "CollisionQueryParams.h"
 #include "Components/TextBlock.h"
 #include "Engine/World.h"
@@ -10,6 +12,7 @@
 #include "InputKeyEventArgs.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogDrunkenSabotage, Log, All);
@@ -50,10 +53,14 @@ void ADrunkenPlayerController::PlayerTick(const float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
     ValidateBrewingSession();
-    if (IsLocalController() && !BrewingWidget)
+    if (IsLocalController())
     {
-        UpdateHouseworkInteractionPrompt();
-        UpdateSabotagePrompt();
+        UpdateBrewingInteractionPrompt();
+        if (!BrewingWidget)
+        {
+            UpdateHouseworkInteractionPrompt();
+            UpdateSabotagePrompt();
+        }
     }
 }
 
@@ -61,20 +68,31 @@ bool ADrunkenPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
     if (Params.Key == EKeys::E && IsLocalController())
     {
-        if (Params.Event == IE_Released && PendingSabotageTarget.IsValid())
+        if (bSabotageKeyCaptured)
         {
-            HandleSabotageReleased();
+            if (Params.Event == IE_Released)
+            {
+                bSabotageKeyCaptured = false;
+                CancelSabotageHold();
+            }
             return true;
         }
 
-        if ((Params.Event == IE_Pressed && TryBeginSabotageHold())
-            || (Params.Event == IE_Repeat && PendingSabotageTarget.IsValid()))
+        if (Params.Event == IE_Pressed && TryBeginSabotageHold())
         {
+            bSabotageKeyCaptured = true;
             return true;
         }
     }
 
     return Super::InputKey(Params);
+}
+
+void ADrunkenPlayerController::FlushPressedKeys()
+{
+    bSabotageKeyCaptured = false;
+    CancelSabotageHold();
+    Super::FlushPressedKeys();
 }
 
 void ADrunkenPlayerController::EnsureSabotagePromptWidget()
@@ -124,6 +142,36 @@ void ADrunkenPlayerController::SetSabotagePromptVisible(const bool bVisible)
     }
 }
 
+void ADrunkenPlayerController::UpdateBrewingInteractionPrompt()
+{
+    APawn* ControlledPawn = GetPawn();
+    ABrewingStation* Station = Cast<ABrewingStation>(
+        DrunkenSabotage::ReadInteractionProperty(ControlledPawn, TEXT("CurrentInteractActor")));
+    const FText Prompt = IsValid(Station) && !BrewingWidget && !IsLookInputIgnored()
+        ? Station->GetBrewingInteractionText(ControlledPawn) : FText::GetEmpty();
+    if (BrewingInteractionPrompt.EqualTo(Prompt))
+    {
+        return;
+    }
+    BrewingInteractionPrompt = Prompt;
+    if (Prompt.IsEmpty())
+    {
+        return;
+    }
+
+    // The character refreshes the HUD when the focused actor changes; table slots share one actor.
+    UFunction* Show = FindFunction(TEXT("ShowInteractUI"));
+    const FObjectPropertyBase* ActorParam = Show ? FindFProperty<FObjectPropertyBase>(Show, TEXT("InteractActor")) : nullptr;
+    const FTextProperty* TextParam = Show ? FindFProperty<FTextProperty>(Show, TEXT("InteractionText")) : nullptr;
+    if (ActorParam && TextParam)
+    {
+        FStructOnScope Params(Show);
+        ActorParam->SetObjectPropertyValue_InContainer(Params.GetStructMemory(), Station);
+        TextParam->SetPropertyValue_InContainer(Params.GetStructMemory(), Prompt);
+        ProcessEvent(Show, Params.GetStructMemory());
+    }
+}
+
 void ADrunkenPlayerController::UpdateHouseworkInteractionPrompt()
 {
     APawn* ControlledPawn = GetPawn();
@@ -143,9 +191,9 @@ void ADrunkenPlayerController::UpdateHouseworkInteractionPrompt()
 
     if (!Target->CanHouseworkInteract(ControlledPawn))
     {
-        if (InteractWidget->IsVisible())
+        if (InteractWidget->IsInViewport())
         {
-            InteractWidget->SetVisibility(ESlateVisibility::Hidden);
+            InteractWidget->RemoveFromParent();
         }
         return;
     }
@@ -161,11 +209,7 @@ void ADrunkenPlayerController::UpdateSabotagePrompt()
     AHouseworkNativeBase* CurrentTarget = FindCurrentSabotageTarget();
     if (PendingSabotageTarget.IsValid() && CurrentTarget != PendingSabotageTarget.Get())
     {
-        if (GetWorld())
-        {
-            GetWorld()->GetTimerManager().ClearTimer(SabotageHoldTimer);
-        }
-        PendingSabotageTarget.Reset();
+        CancelSabotageHold();
     }
 
     const double CurrentTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
@@ -197,10 +241,11 @@ void ADrunkenPlayerController::UpdateSabotagePrompt()
     }
 }
 
-AHouseworkNativeBase* ADrunkenPlayerController::FindCurrentSabotageTarget() const
+AHouseworkNativeBase* ADrunkenPlayerController::FindCurrentSabotageTarget(FHitResult* OutHit) const
 {
     APawn* ControlledPawn = GetPawn();
-    if (!AHouseworkNativeBase::IsDrinkerCharacter(ControlledPawn))
+    if (BrewingWidget || bBrewingMatchEnded || IsPaused() || IsLookInputIgnored()
+        || !AHouseworkNativeBase::IsDrinkerCharacter(ControlledPawn))
     {
         return nullptr;
     }
@@ -215,9 +260,14 @@ AHouseworkNativeBase* ADrunkenPlayerController::FindCurrentSabotageTarget() cons
     if (GetWorld() && GetWorld()->LineTraceSingleByChannel(
         Hit, ViewLocation, TraceEnd, ECC_Visibility, Params))
     {
-        if (AHouseworkNativeBase* Target = Cast<AHouseworkNativeBase>(Hit.GetActor()))
+        AHouseworkNativeBase* Target = Cast<AHouseworkNativeBase>(Hit.GetActor());
+        if (Target && Target->CanSabotageHousework(ControlledPawn))
         {
-            return Target->CanSabotageHousework(ControlledPawn) ? Target : nullptr;
+            if (OutHit)
+            {
+                *OutHit = Hit;
+            }
+            return Target;
         }
     }
     return nullptr;
@@ -225,16 +275,6 @@ AHouseworkNativeBase* ADrunkenPlayerController::FindCurrentSabotageTarget() cons
 
 bool ADrunkenPlayerController::TryBeginSabotageHold()
 {
-    if (PendingSabotageTarget.IsValid())
-    {
-        return true;
-    }
-
-    if (IsPaused() || IsLookInputIgnored())
-    {
-        return false;
-    }
-
     AHouseworkNativeBase* Target = FindCurrentSabotageTarget();
     if (!Target || !GetWorld())
     {
@@ -251,14 +291,13 @@ bool ADrunkenPlayerController::TryBeginSabotageHold()
     return true;
 }
 
-void ADrunkenPlayerController::HandleSabotageReleased()
+void ADrunkenPlayerController::CancelSabotageHold()
 {
     if (GetWorld())
     {
         GetWorld()->GetTimerManager().ClearTimer(SabotageHoldTimer);
     }
     PendingSabotageTarget.Reset();
-    UpdateSabotagePrompt();
 }
 
 void ADrunkenPlayerController::CompleteSabotageHold()
@@ -268,46 +307,58 @@ void ADrunkenPlayerController::CompleteSabotageHold()
 
     // Looking away during the hold cancels the action instead of sabotaging a
     // stale actor that is no longer the interaction target.
-    if (Target && FindCurrentSabotageTarget() == Target)
+    FHitResult Hit;
+    if (bSabotageKeyCaptured && Target && FindCurrentSabotageTarget(&Hit) == Target)
     {
         SabotagePromptSuppressedUntil = GetWorld()
             ? GetWorld()->GetTimeSeconds() + 1.0
             : 0.0;
         SetSabotagePromptVisible(false);
-        ServerSabotageHousework(Target);
+        ServerSabotageHousework(Target, Hit.ImpactPoint);
     }
 }
 
 bool ADrunkenPlayerController::IsServerSabotageRequestValid(
-    AHouseworkNativeBase* Target, APawn* RequestingPawn) const
+    AHouseworkNativeBase* Target, APawn* RequestingPawn, const FVector& HitLocation) const
 {
-    if (!IsValid(Target) || !Target->CanSabotageHousework(RequestingPawn))
+    if (!IsValid(Target) || !Target->CanSabotageHousework(RequestingPawn) || !GetWorld())
     {
         return false;
     }
 
+    FMinimalViewInfo PawnView;
+    RequestingPawn->CalcCamera(0.0f, PawnView);
+    const FVector ViewToHit = HitLocation - PawnView.Location;
+    const double Distance = ViewToHit.Size();
     const float MaxDistance = SabotageTraceDistance + SabotageDistanceLeeway;
-    if (FVector::DistSquared(RequestingPawn->GetActorLocation(), Target->GetActorLocation())
-        > FMath::Square(MaxDistance))
+    if (Distance <= UE_SMALL_NUMBER || Distance > MaxDistance)
     {
         return false;
     }
 
-    FVector ViewLocation;
-    FRotator ViewRotation;
-    GetPlayerViewPoint(ViewLocation, ViewRotation);
+    const FVector Direction = ViewToHit / Distance;
+    constexpr float AimToleranceDegrees = 25.0f;
+    if (FVector::DotProduct(GetControlRotation().Vector(), Direction)
+        < FMath::Cos(FMath::DegreesToRadians(AimToleranceDegrees)))
+    {
+        return false;
+    }
+
     FHitResult Hit;
     FCollisionQueryParams Params(SCENE_QUERY_STAT(DrunkenSabotageServerTrace), false, RequestingPawn);
-    const FVector TraceEnd = ViewLocation + ViewRotation.Vector() * MaxDistance;
-    return GetWorld()
-        && GetWorld()->LineTraceSingleByChannel(Hit, ViewLocation, TraceEnd, ECC_Visibility, Params)
+    // Trace just past the quantized point on the visible surface. The actor's pivot
+    // can be outside interaction range even when its collision is within reach.
+    constexpr float TraceSurfaceMargin = 5.0f;
+    const FVector TraceEnd = HitLocation + Direction * TraceSurfaceMargin;
+    return GetWorld()->LineTraceSingleByChannel(Hit, PawnView.Location, TraceEnd, ECC_Visibility, Params)
         && Hit.GetActor() == Target;
 }
 
-void ADrunkenPlayerController::ServerSabotageHousework_Implementation(AHouseworkNativeBase* Target)
+void ADrunkenPlayerController::ServerSabotageHousework_Implementation(
+    AHouseworkNativeBase* Target, const FVector_NetQuantize HitLocation)
 {
     APawn* RequestingPawn = GetPawn();
-    if (!IsServerSabotageRequestValid(Target, RequestingPawn))
+    if (!IsServerSabotageRequestValid(Target, RequestingPawn, HitLocation))
     {
         UE_LOG(LogDrunkenSabotage, Warning,
             TEXT("Rejected sabotage request from %s for %s"),

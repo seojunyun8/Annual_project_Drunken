@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Brewing/BrewingTypes.h"
+#include "Engine/NetSerialization.h"
 #include "GameFramework/PlayerController.h"
 #include "DrunkenPlayerController.generated.h"
 
@@ -43,6 +44,7 @@ protected:
     virtual void OnUnPossess() override;
     virtual void PlayerTick(float DeltaSeconds) override;
     virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+    virtual void FlushPressedKeys() override;
 
 private:
     UFUNCTION(Server, Reliable)
@@ -52,6 +54,7 @@ private:
     void ClientCloseBrewingView(int32 Session);
 
     void ValidateBrewingSession();
+    void UpdateBrewingInteractionPrompt();
     void RemoveBrewingWidget(bool bRestoreInput);
 
     UPROPERTY(EditDefaultsOnly, Category = "Brewing")
@@ -61,24 +64,25 @@ private:
     TObjectPtr<UBrewingWidget> BrewingWidget;
 
     TWeakObjectPtr<ABrewingStation> ActiveBrewingStation;
+    FText BrewingInteractionPrompt;
     int32 BrewingSession = 0;
     int32 LastClosedBrewingSession = 0;
     bool bPreviousBrewingMouseCursor = false;
     bool bBrewingMatchEnded = false;
 
     bool TryBeginSabotageHold();
-    void HandleSabotageReleased();
+    void CancelSabotageHold();
     void CompleteSabotageHold();
     void EnsureSabotagePromptWidget();
     void UpdateHouseworkInteractionPrompt();
     void UpdateSabotagePrompt();
     void SetSabotagePromptVisible(bool bVisible);
 
-    AHouseworkNativeBase* FindCurrentSabotageTarget() const;
-    bool IsServerSabotageRequestValid(AHouseworkNativeBase* Target, APawn* RequestingPawn) const;
+    AHouseworkNativeBase* FindCurrentSabotageTarget(FHitResult* OutHit = nullptr) const;
+    bool IsServerSabotageRequestValid(AHouseworkNativeBase* Target, APawn* RequestingPawn, const FVector& HitLocation) const;
 
     UFUNCTION(Server, Reliable)
-    void ServerSabotageHousework(AHouseworkNativeBase* Target);
+    void ServerSabotageHousework(AHouseworkNativeBase* Target, FVector_NetQuantize HitLocation);
 
     UPROPERTY(EditDefaultsOnly, Category = "Housework|Sabotage")
     TSubclassOf<UUserWidget> SabotagePromptWidgetClass;
@@ -91,6 +95,7 @@ private:
 
     TWeakObjectPtr<AHouseworkNativeBase> PendingSabotageTarget;
     FTimerHandle SabotageHoldTimer;
+    bool bSabotageKeyCaptured = false;
     double SabotagePromptSuppressedUntil = 0.0;
 
     static constexpr float SabotageHoldDuration = 2.0f;

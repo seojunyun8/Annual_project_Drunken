@@ -126,33 +126,35 @@ void UHouseworkDishImageWidget::NativeConstruct()
 void UHouseworkDishImageWidget::SetScrubbing(const bool bNewScrubbing)
 {
     bNativeScrubbing = bNewScrubbing && !bNativeDishCleared;
+    PreviousBrushUV.Reset();
     DishNative::WriteBool(this, TEXT("isScrubbing"), bNativeScrubbing);
 }
 
-FReply UHouseworkDishImageWidget::NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+void UHouseworkDishImageWidget::ScrubAtScreenPosition(const FVector2D& ScreenPosition)
 {
     if (!bNativeScrubbing || bNativeDishCleared)
     {
-        return Super::NativeOnMouseMove(InGeometry, InMouseEvent);
+        return;
     }
 
-    FGeometry TargetGeometry = InGeometry;
-    if (UWidget* DishImage = GetWidgetFromName(TEXT("DishImage")))
+    const UWidget* DishImage = GetWidgetFromName(TEXT("DishImage"));
+    const FGeometry& Geometry = DishImage ? DishImage->GetCachedGeometry() : GetCachedGeometry();
+    const FVector2D Local = Geometry.AbsoluteToLocal(ScreenPosition);
+    const FVector2D Size = Geometry.GetLocalSize();
+    if (Size.X <= 0.0 || Size.Y <= 0.0 || Local.X < 0.0 || Local.Y < 0.0 || Local.X > Size.X || Local.Y > Size.Y)
     {
-        TargetGeometry = DishImage->GetCachedGeometry();
-    }
-    const FVector2D Local = TargetGeometry.AbsoluteToLocal(InMouseEvent.GetScreenSpacePosition());
-    const FVector2D Size = TargetGeometry.GetLocalSize();
-    if (Size.X <= KINDA_SMALL_NUMBER || Size.Y <= KINDA_SMALL_NUMBER)
-    {
-        return FReply::Unhandled();
+        PreviousBrushUV.Reset();
+        return;
     }
 
-    const FVector2D UV(
-        FMath::Clamp(Local.X / Size.X, 0.0, 1.0),
-        FMath::Clamp(Local.Y / Size.Y, 0.0, 1.0));
-    DrawBrushAtPosition(UV);
-    return FReply::Handled();
+    const FVector2D UV = Local / Size;
+    const FVector2D Start = PreviousBrushUV.Get(UV);
+    PreviousBrushUV = UV;
+    const int32 Steps = FMath::Clamp(FMath::CeilToInt(FVector2D::Distance(Start, UV) / BrushSize), 1, 32);
+    for (int32 Step = 1; Step <= Steps && bNativeScrubbing; ++Step)
+    {
+        DrawBrushAtPosition(FMath::Lerp(Start, UV, static_cast<double>(Step) / Steps));
+    }
 }
 
 void UHouseworkDishImageWidget::DrawBrushAtPosition(const FVector2D BrushUV)
