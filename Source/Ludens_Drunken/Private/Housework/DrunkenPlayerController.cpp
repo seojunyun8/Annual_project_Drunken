@@ -1,6 +1,7 @@
 #include "Housework/DrunkenPlayerController.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Brewing/BrewingStation.h"
 #include "Camera/CameraTypes.h"
 #include "CollisionQueryParams.h"
 #include "Components/TextBlock.h"
@@ -11,6 +12,7 @@
 #include "InputKeyEventArgs.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogDrunkenSabotage, Log, All);
@@ -51,10 +53,14 @@ void ADrunkenPlayerController::PlayerTick(const float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
     ValidateBrewingSession();
-    if (IsLocalController() && !BrewingWidget)
+    if (IsLocalController())
     {
-        UpdateHouseworkInteractionPrompt();
-        UpdateSabotagePrompt();
+        UpdateBrewingInteractionPrompt();
+        if (!BrewingWidget)
+        {
+            UpdateHouseworkInteractionPrompt();
+            UpdateSabotagePrompt();
+        }
     }
 }
 
@@ -133,6 +139,36 @@ void ADrunkenPlayerController::SetSabotagePromptVisible(const bool bVisible)
         }
         SabotagePromptWidget->SetVisibility(
             bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+    }
+}
+
+void ADrunkenPlayerController::UpdateBrewingInteractionPrompt()
+{
+    APawn* ControlledPawn = GetPawn();
+    ABrewingStation* Station = Cast<ABrewingStation>(
+        DrunkenSabotage::ReadInteractionProperty(ControlledPawn, TEXT("CurrentInteractActor")));
+    const FText Prompt = IsValid(Station) && !BrewingWidget && !IsLookInputIgnored()
+        ? Station->GetBrewingInteractionText(ControlledPawn) : FText::GetEmpty();
+    if (BrewingInteractionPrompt.EqualTo(Prompt))
+    {
+        return;
+    }
+    BrewingInteractionPrompt = Prompt;
+    if (Prompt.IsEmpty())
+    {
+        return;
+    }
+
+    // The character refreshes the HUD when the focused actor changes; table slots share one actor.
+    UFunction* Show = FindFunction(TEXT("ShowInteractUI"));
+    const FObjectPropertyBase* ActorParam = Show ? FindFProperty<FObjectPropertyBase>(Show, TEXT("InteractActor")) : nullptr;
+    const FTextProperty* TextParam = Show ? FindFProperty<FTextProperty>(Show, TEXT("InteractionText")) : nullptr;
+    if (ActorParam && TextParam)
+    {
+        FStructOnScope Params(Show);
+        ActorParam->SetObjectPropertyValue_InContainer(Params.GetStructMemory(), Station);
+        TextParam->SetPropertyValue_InContainer(Params.GetStructMemory(), Prompt);
+        ProcessEvent(Show, Params.GetStructMemory());
     }
 }
 

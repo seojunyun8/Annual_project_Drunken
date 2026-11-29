@@ -64,12 +64,13 @@ private:
     friend class FBrewingStationTest;
 #endif
 
+    bool CanOpenBrewingScreen(const ADrunkenPlayerController& Controller) const;
     bool IsInReach(const APawn& Pawn) const;
     UStaticMeshComponent* FindWorkSurface() const;
     FTransform GetDisplayTransform(int32 Slot) const;
     int32 FindAimedIngredient(const APawn& Pawn) const;
     bool TryReturnIngredient(UActorComponent& Inventory, int32 Index);
-    void UpdateStagedSlots();
+    void UpdateStagedIngredientNames();
     void RestoreBrewingMovement();
     int32 FindRecipe(const FBrewingItemView* NextItem, bool bExact) const;
     void SendView(const FText& Status = FText::GetEmpty());
@@ -87,6 +88,13 @@ private:
     UPROPERTY(EditAnywhere, Category = "Brewing")
     FName WorkSurfaceComponent = TEXT("SM_BarTableTable");
 
+    // Offset from the work-surface mesh bounds center to the solid countertop strip, in mesh-local units.
+    UPROPERTY(EditAnywhere, Category = "Brewing")
+    FVector2D PlacementRowOffset = FVector2D(0.0, 28.5);
+
+    UPROPERTY(EditAnywhere, Category = "Brewing")
+    float PlacementRowYaw = -20.0f;
+
     UPROPERTY(EditDefaultsOnly, Category = "Brewing")
     TObjectPtr<UStaticMesh> IngredientSlotMesh;
 
@@ -103,7 +111,7 @@ private:
     TObjectPtr<APlayerState> ActivePlayer;
 
     UPROPERTY(Transient, ReplicatedUsing = UpdateIngredientTargets)
-    uint8 StagedSlots = 0;
+    TArray<FText> StagedIngredientNames;
 
     UPROPERTY(Transient)
     TArray<TObjectPtr<UBoxComponent>> IngredientTargets;

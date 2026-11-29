@@ -54,6 +54,7 @@ private:
     void ClientCloseBrewingView(int32 Session);
 
     void ValidateBrewingSession();
+    void UpdateBrewingInteractionPrompt();
     void RemoveBrewingWidget(bool bRestoreInput);
 
     UPROPERTY(EditDefaultsOnly, Category = "Brewing")
@@ -63,6 +64,7 @@ private:
     TObjectPtr<UBrewingWidget> BrewingWidget;
 
     TWeakObjectPtr<ABrewingStation> ActiveBrewingStation;
+    FText BrewingInteractionPrompt;
     int32 BrewingSession = 0;
     int32 LastClosedBrewingSession = 0;
     bool bPreviousBrewingMouseCursor = false;
