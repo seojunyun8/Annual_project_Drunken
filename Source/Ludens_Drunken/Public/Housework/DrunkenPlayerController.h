@@ -27,6 +27,9 @@ class LUDENS_DRUNKEN_API ADrunkenPlayerController : public APlayerController
 public:
     ADrunkenPlayerController();
 
+    UFUNCTION(Server, Reliable)
+    void ServerCancelActiveHousework(AHouseworkNativeBase* Housework);
+
     void OpenBrewingStation(ABrewingStation& Station);
     void CloseBrewingStation();
     void RequestBrewingAction(int32 Session, EBrewingAction Action, const FBrewingItemView& Item = {});

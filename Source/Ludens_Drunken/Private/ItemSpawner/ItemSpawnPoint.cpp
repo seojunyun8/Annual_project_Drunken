@@ -234,6 +234,7 @@ void AItemSpawnPoint::InitializeSpawnGroup()
 	for (AItemSpawnPoint* Point : MatchingPoints)
 	{
 		if (Point->SpawnItemClass != Coordinator->SpawnItemClass ||
+			Point->InitialItemOverrides != Coordinator->InitialItemOverrides ||
 			Point->InitialSpawnCount != Coordinator->InitialSpawnCount ||
 			!FMath::IsNearlyEqual(Point->RespawnDelaySeconds, Coordinator->RespawnDelaySeconds))
 		{
@@ -258,7 +259,7 @@ void AItemSpawnPoint::ValidateGroupConfiguration() const
 	if (!SpawnItemClass)
 	{
 		UE_LOG(LogItemSpawnPoint, Error,
-			TEXT("[%s] SpawnItemClass is empty. No bottles can be spawned."), *GetName());
+			TEXT("[%s] SpawnItemClass is empty. No default item can be spawned."), *GetName());
 	}
 
 	if (InitialSpawnCount > GroupPoints.Num())
@@ -299,7 +300,9 @@ void AItemSpawnPoint::SpawnInitialItems()
 	int32 SpawnedCount = 0;
 	for (int32 Index = 0; Index < SpawnCount; ++Index)
 	{
-		if (!SpawnAtRandomEmptyPoint())
+		const TSubclassOf<AActor> ItemClass = InitialItemOverrides.IsValidIndex(Index) && InitialItemOverrides[Index]
+			? InitialItemOverrides[Index] : SpawnItemClass;
+		if (!SpawnAtRandomEmptyPoint(ItemClass))
 		{
 			UE_LOG(LogItemSpawnPoint, Error,
 				TEXT("[%s] Initial spawn stopped at %d/%d."),
@@ -312,7 +315,7 @@ void AItemSpawnPoint::SpawnInitialItems()
 		SpawnedCount, SpawnCount), SpawnedCount == SpawnCount ? FColor::Green : FColor::Red);
 }
 
-bool AItemSpawnPoint::SpawnAtPoint(AItemSpawnPoint* TargetPoint)
+bool AItemSpawnPoint::SpawnAtPoint(AItemSpawnPoint* TargetPoint, const TSubclassOf<AActor> ItemClass)
 {
 	if (!IsValid(TargetPoint))
 	{
@@ -327,11 +330,11 @@ bool AItemSpawnPoint::SpawnAtPoint(AItemSpawnPoint* TargetPoint)
 			*TargetPoint->CurrentItem->GetName());
 		return false;
 	}
-	if (!SpawnItemClass || !GetWorld())
+	if (!ItemClass || !GetWorld())
 	{
 		UE_LOG(LogItemSpawnPoint, Error,
 			TEXT("[%s] Spawn failed: ItemClass=%s World=%s."),
-			*GetName(), SpawnItemClass ? TEXT("Valid") : TEXT("None"),
+			*GetName(), ItemClass ? TEXT("Valid") : TEXT("None"),
 			GetWorld() ? TEXT("Valid") : TEXT("None"));
 		return false;
 	}
@@ -342,10 +345,10 @@ bool AItemSpawnPoint::SpawnAtPoint(AItemSpawnPoint* TargetPoint)
 	const FTransform SpawnTransform = TargetPoint->GetItemSpawnTransform();
 	TargetPoint->DebugEvent(FString::Printf(
 		TEXT("SPAWN ATTEMPT | Class=%s | Location=%s"),
-		*SpawnItemClass->GetName(), *SpawnTransform.GetLocation().ToCompactString()));
+		*ItemClass->GetName(), *SpawnTransform.GetLocation().ToCompactString()));
 
 	AActor* SpawnedItem = GetWorld()->SpawnActor<AActor>(
-		SpawnItemClass,
+		ItemClass,
 		SpawnTransform,
 		SpawnParameters);
 
@@ -370,7 +373,7 @@ bool AItemSpawnPoint::SpawnAtPoint(AItemSpawnPoint* TargetPoint)
 	return true;
 }
 
-bool AItemSpawnPoint::SpawnAtRandomEmptyPoint()
+bool AItemSpawnPoint::SpawnAtRandomEmptyPoint(const TSubclassOf<AActor> ItemClass)
 {
 	TArray<AItemSpawnPoint*> EmptyPoints;
 	for (AItemSpawnPoint* Point : GroupPoints)
@@ -391,7 +394,7 @@ bool AItemSpawnPoint::SpawnAtRandomEmptyPoint()
 	DebugEvent(FString::Printf(
 		TEXT("RANDOM POINT | Empty=%d | Index=%d | Selected=%s"),
 		EmptyPoints.Num(), RandomIndex, *EmptyPoints[RandomIndex]->GetName()));
-	return SpawnAtPoint(EmptyPoints[RandomIndex]);
+	return SpawnAtPoint(EmptyPoints[RandomIndex], ItemClass);
 }
 
 AItemSpawnPoint* AItemSpawnPoint::ResolveCoordinator()
@@ -412,7 +415,7 @@ bool AItemSpawnPoint::SpawnOneItemNow()
 	}
 
 	AItemSpawnPoint* Coordinator = ResolveCoordinator();
-	const bool bSpawned = Coordinator && Coordinator->SpawnAtRandomEmptyPoint();
+	const bool bSpawned = Coordinator && Coordinator->SpawnAtRandomEmptyPoint(Coordinator->SpawnItemClass);
 	DebugEvent(bSpawned ? TEXT("SPAWN NOW SUCCESS") : TEXT("SPAWN NOW FAILED"),
 		bSpawned ? FColor::Green : FColor::Red);
 	return bSpawned;
@@ -429,13 +432,13 @@ void AItemSpawnPoint::RequestRespawn()
 	{
 		DebugEvent(FString::Printf(TEXT("MANUAL RESPAWN REQUEST | Coordinator=%s"),
 			*Coordinator->GetName()), FColor::Orange);
-		Coordinator->ScheduleRespawn();
+		Coordinator->ScheduleRespawn(Coordinator->SpawnItemClass);
 	}
 }
 
-void AItemSpawnPoint::ScheduleRespawn()
+void AItemSpawnPoint::ScheduleRespawn(const TSubclassOf<AActor> ItemClass)
 {
-	if (bEndingPlay)
+	if (bEndingPlay || !ItemClass)
 	{
 		return;
 	}
@@ -444,29 +447,28 @@ void AItemSpawnPoint::ScheduleRespawn()
 	DebugEvent(FString::Printf(
 		TEXT("RESPAWN SCHEDULED | Delay=%.1fs | Pending=%d"),
 		RespawnDelaySeconds, PendingRespawnCount), FColor::Orange);
+	FTimerDelegate Respawn = FTimerDelegate::CreateUObject(this, &AItemSpawnPoint::HandleRespawnTimerElapsed, ItemClass);
 	if (RespawnDelaySeconds <= 0.0f)
 	{
-		GetWorldTimerManager().SetTimerForNextTick(
-			FTimerDelegate::CreateUObject(this, &AItemSpawnPoint::HandleRespawnTimerElapsed));
+		GetWorldTimerManager().SetTimerForNextTick(MoveTemp(Respawn));
 		return;
 	}
 
 	FTimerHandle IndependentTimerHandle;
 	GetWorldTimerManager().SetTimer(
 		IndependentTimerHandle,
-		this,
-		&AItemSpawnPoint::HandleRespawnTimerElapsed,
+		MoveTemp(Respawn),
 		RespawnDelaySeconds,
 		false);
 }
 
-void AItemSpawnPoint::HandleRespawnTimerElapsed()
+void AItemSpawnPoint::HandleRespawnTimerElapsed(const TSubclassOf<AActor> ItemClass)
 {
 	PendingRespawnCount = FMath::Max(0, PendingRespawnCount - 1);
 	DebugEvent(FString::Printf(TEXT("RESPAWN TIMER ELAPSED | Remaining=%d"),
 		PendingRespawnCount), FColor::Yellow);
 
-	if (!SpawnAtRandomEmptyPoint() && !bEndingPlay)
+	if (!SpawnAtRandomEmptyPoint(ItemClass) && !bEndingPlay)
 	{
 		// A temporary lack of empty points should not lose a queued replacement.
 		++PendingRespawnCount;
@@ -476,8 +478,7 @@ void AItemSpawnPoint::HandleRespawnTimerElapsed()
 		FTimerHandle RetryTimerHandle;
 		GetWorldTimerManager().SetTimer(
 			RetryTimerHandle,
-			this,
-			&AItemSpawnPoint::HandleRespawnTimerElapsed,
+			FTimerDelegate::CreateUObject(this, &AItemSpawnPoint::HandleRespawnTimerElapsed, ItemClass),
 			1.0f,
 			false);
 	}
@@ -529,20 +530,18 @@ void AItemSpawnPoint::NotifyItemPickedUp(AActor* PickedUpItem)
 
 	if (Coordinator->bRespawnWhenItemDestroyed)
 	{
-		Coordinator->ScheduleRespawn();
+		Coordinator->ScheduleRespawn(PickedUpItem->GetClass());
 	}
 }
 
 void AItemSpawnPoint::HandleSpawnedItemDestroyed(AActor* DestroyedActor)
 {
-	if (bEndingPlay || DestroyedActor != CurrentItem)
+	if (bEndingPlay || !DestroyedActor || DestroyedActor != CurrentItem)
 	{
 		return;
 	}
 
-	const FString DestroyedName = DestroyedActor
-		? DestroyedActor->GetName()
-		: TEXT("InvalidActor");
+	const FString DestroyedName = DestroyedActor->GetName();
 	CurrentItem = nullptr;
 	DebugEvent(FString::Printf(TEXT("ITEM DESTROYED / PICKUP DETECTED | Item=%s"),
 		*DestroyedName), FColor::Yellow);
@@ -550,7 +549,7 @@ void AItemSpawnPoint::HandleSpawnedItemDestroyed(AActor* DestroyedActor)
 	AItemSpawnPoint* Coordinator = ResolveCoordinator();
 	if (Coordinator && Coordinator->bRespawnWhenItemDestroyed)
 	{
-		Coordinator->ScheduleRespawn();
+		Coordinator->ScheduleRespawn(DestroyedActor->GetClass());
 	}
 }
 

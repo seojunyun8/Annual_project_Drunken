@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "InputCoreTypes.h"
 #include "HouseworkWidgetBase.generated.h"
 
 class UButton;
@@ -11,6 +12,7 @@ class UHouseworkClothWidget;
 class UHouseworkDishImageWidget;
 class UHouseworkIngredientWidget;
 class UTextBlock;
+class UTexture2D;
 class UUniformGridPanel;
 
 /**
@@ -23,6 +25,8 @@ class LUDENS_DRUNKEN_API UHouseworkWidgetBase : public UUserWidget
     GENERATED_BODY()
 
 public:
+    explicit UHouseworkWidgetBase(const FObjectInitializer& ObjectInitializer);
+
     UFUNCTION(BlueprintCallable, Category = "Housework")
     void NotifyHouseworkCompleted();
 
@@ -34,11 +38,13 @@ public:
 
     void CheckLaundryClothInside(UHouseworkClothWidget* Cloth);
     void SetCompletionTarget(UHouseworkWidgetBase* InTarget);
+    bool HandleHouseworkExitKey(const FKey& Key, bool bRepeat);
 
 protected:
     virtual void NativeConstruct() override;
     virtual void NativeDestruct() override;
     virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+    virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
     virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
     virtual FReply NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
     virtual FReply NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
@@ -46,13 +52,16 @@ protected:
 
 private:
     void RegisterWithOwningHousework();
+    void AddExitHint();
     bool BroadcastBlueprintDelegate(FName DelegateName);
 
     void InitializeCooking();
     void StartCookingRound();
+    void ShowCookingRecipe();
     void BeginCookingSelection();
+    void SetCookingPanelsVisible(bool bRecipeVisible, bool bSelectionVisible);
+    void ShowCookingFeedback(const FText& Message);
     void HandleIngredientSelected(uint8 Ingredient);
-    void ResetCookingAfterFailure();
     void FinishCookingSuccess();
     UHouseworkIngredientWidget* MakeIngredientWidget(uint8 Ingredient, bool bSelectable);
 
@@ -69,7 +78,12 @@ private:
     void InitializeLaundry();
     void FinishLaundry();
 
+    // Array entry 0 is for WBP_Cloth1, entry 1 for WBP_Cloth2, and so on.
+    UPROPERTY(EditDefaultsOnly, Category = "Housework|Laundry")
+    TArray<TObjectPtr<UTexture2D>> LaundryClothTextures;
+
     bool bNativeInitialized = false;
+    bool bExitRequested = false;
     bool bCookingMode = false;
     bool bCookingCanSelect = false;
     bool bCookingCompleting = false;
@@ -99,5 +113,6 @@ private:
 
     FTimerHandle CookingMemoryTimer;
     FTimerHandle CookingFeedbackTimer;
+    FTimerHandle DishCompletionTimer;
     FTimerHandle ValveCompletionTimer;
 };

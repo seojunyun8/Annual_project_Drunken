@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Housework/HouseworkNativeBase.h"
+#include "Housework/HouseworkWidgetBase.h"
 #include "InputCoreTypes.h"
 #include "InputKeyEventArgs.h"
 #include "TimerManager.h"
@@ -66,6 +67,16 @@ void ADrunkenPlayerController::PlayerTick(const float DeltaSeconds)
 
 bool ADrunkenPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
+    if (IsLocalController() && (Params.Event == IE_Pressed || Params.Event == IE_Repeat))
+    {
+        UHouseworkWidgetBase* HouseworkWidget = Cast<UHouseworkWidgetBase>(
+            DrunkenSabotage::ReadInteractionProperty(this, TEXT("ActiveHouseworkWidget")));
+        if (HouseworkWidget && HouseworkWidget->HandleHouseworkExitKey(Params.Key, Params.Event == IE_Repeat))
+        {
+            return true;
+        }
+    }
+
     if (Params.Key == EKeys::E && IsLocalController())
     {
         if (bSabotageKeyCaptured)
@@ -86,6 +97,14 @@ bool ADrunkenPlayerController::InputKey(const FInputKeyEventArgs& Params)
     }
 
     return Super::InputKey(Params);
+}
+
+void ADrunkenPlayerController::ServerCancelActiveHousework_Implementation(AHouseworkNativeBase* Housework)
+{
+    if (IsValid(Housework) && Housework->GetOwner() == this)
+    {
+        Housework->CancelHousework();
+    }
 }
 
 void ADrunkenPlayerController::FlushPressedKeys()
