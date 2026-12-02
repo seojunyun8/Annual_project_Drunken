@@ -181,9 +181,12 @@ bool ASecretPassage::TryUsePassage(AActor* Interactor)
 
     const FRotator ExitRotation(0.0, Destination->ExitPoint->GetComponentRotation().Yaw, 0.0);
     const FVector ExitLocation = Destination->ExitPoint->GetComponentLocation();
-    // TeleportTo may otherwise relocate a character to the far side of blocking geometry.
-    if (GetWorld()->EncroachingBlockingGeometry(Character, ExitLocation, ExitRotation)
-        || !Character->TeleportTo(ExitLocation, ExitRotation))
+    FVector LandingLocation = ExitLocation;
+    constexpr double MaxExitAdjustment = 150.0;
+    // Resolve overlaps locally so an obstructed exit cannot move the player far from the passage.
+    if (!GetWorld()->FindTeleportSpot(Character, LandingLocation, ExitRotation)
+        || FVector::DistSquared(ExitLocation, LandingLocation) > FMath::Square(MaxExitAdjustment)
+        || !Character->TeleportTo(LandingLocation, ExitRotation))
     {
         // A blocked exit must not consume the pair's cooldown.
         return false;
