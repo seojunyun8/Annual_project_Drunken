@@ -278,11 +278,18 @@ bool FSecretPassageInteractionTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Blocked exit consumes no cooldown"), C->GetRemainingCooldown(), 0.0f);
     TestTrue(TEXT("Failed teleport leaves both effects ready"),
         C->PortalEffect->IsVisible() && D->PortalEffect->IsVisible());
-    Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    const FVector ExitLocation = D->ExitPoint->GetComponentLocation();
+    Box->SetBoxExtent(FVector(25.0, 25.0, 100.0));
+    Obstacle->SetActorLocation(ExitLocation + FVector(0.0, 45.0, 0.0));
+    TestTrue(TEXT("Smaller obstacle still overlaps the destination capsule"),
+        World->EncroachingBlockingGeometry(Player, ExitLocation, FRotator::ZeroRotator));
     C->CooldownSeconds = 45.0f;
     Invoke(C, TEXT("Interact"), Player);
-    TestTrue(TEXT("Clearing blocked exit allows retry"),
-        Player->GetActorLocation().Equals(D->ExitPoint->GetComponentLocation(), 0.1));
+    const FVector AdjustedLocation = Player->GetActorLocation();
+    TestTrue(TEXT("A shallow overlap moves the player to a nearby spot beside the obstacle"),
+        !AdjustedLocation.Equals(ExitLocation, 0.1) && FVector::Dist(AdjustedLocation, ExitLocation) < 50.0);
+    TestFalse(TEXT("The adjusted arrival is clear of blocking geometry"),
+        World->EncroachingBlockingGeometry(Player, AdjustedLocation, FRotator::ZeroRotator));
     TestTrue(TEXT("Differing endpoint durations still produce one shared cooldown"),
         FMath::IsNearlyEqual(C->GetRemainingCooldown(), 45.0f)
         && FMath::IsNearlyEqual(D->GetRemainingCooldown(), 45.0f));
