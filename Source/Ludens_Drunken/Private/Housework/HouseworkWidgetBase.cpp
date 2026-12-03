@@ -6,15 +6,21 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
+#include "Components/Image.h"
+#include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
 #include "Components/UniformGridPanel.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
+#include "Housework/DrunkenPlayerController.h"
 #include "Housework/HouseworkClothWidget.h"
 #include "Housework/HouseworkDishImageWidget.h"
 #include "Housework/HouseworkIngredientWidget.h"
 #include "Housework/HouseworkNativeBase.h"
+#include "Housework/HouseworkSettings.h"
 #include "InputCoreTypes.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -100,6 +106,19 @@ void SetFunctionObjectParameter(UFunction* Function, uint8* Params, const FName 
 }
 }
 
+UHouseworkWidgetBase::UHouseworkWidgetBase(const FObjectInitializer& ObjectInitializer)
+    : Super(ObjectInitializer)
+{
+    static const TArray<TObjectPtr<UTexture2D>> DefaultClothTextures = {
+        ConstructorHelpers::FObjectFinder<UTexture2D>(TEXT("/Game/UI/UI_Images/Housework_Images/Laundry0.Laundry0")).Object,
+        ConstructorHelpers::FObjectFinder<UTexture2D>(TEXT("/Game/UI/UI_Images/Housework_Images/Laundry1.Laundry1")).Object,
+        ConstructorHelpers::FObjectFinder<UTexture2D>(TEXT("/Game/UI/UI_Images/Housework_Images/Laundry2.Laundry2")).Object,
+        ConstructorHelpers::FObjectFinder<UTexture2D>(TEXT("/Game/UI/UI_Images/Housework_Images/Laundry3.Laundry3")).Object,
+        ConstructorHelpers::FObjectFinder<UTexture2D>(TEXT("/Game/UI/UI_Images/Housework_Images/Laundry4.Laundry4")).Object,
+    };
+    LaundryClothTextures = DefaultClothTextures;
+}
+
 void UHouseworkWidgetBase::NativeConstruct()
 {
     Super::NativeConstruct();
@@ -115,6 +134,7 @@ void UHouseworkWidgetBase::NativeConstruct()
     InitializeDishwashing();
     InitializeValve();
     InitializeLaundry();
+    AddExitHint();
 }
 
 void UHouseworkWidgetBase::NativeDestruct()
@@ -127,9 +147,69 @@ void UHouseworkWidgetBase::NativeDestruct()
     {
         World->GetTimerManager().ClearTimer(CookingMemoryTimer);
         World->GetTimerManager().ClearTimer(CookingFeedbackTimer);
+        World->GetTimerManager().ClearTimer(DishCompletionTimer);
         World->GetTimerManager().ClearTimer(ValveCompletionTimer);
     }
     Super::NativeDestruct();
+}
+
+bool UHouseworkWidgetBase::HandleHouseworkExitKey(const FKey& Key, const bool bRepeat)
+{
+    if (!IsInViewport() || Key != GetDefault<UHouseworkSettings>()->ExitKey)
+    {
+        return false;
+    }
+    if (!bRepeat && !bExitRequested)
+    {
+        bExitRequested = true;
+        NotifyHouseworkCancelled();
+    }
+    return true;
+}
+
+FReply UHouseworkWidgetBase::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+    if (HandleHouseworkExitKey(InKeyEvent.GetKey(), InKeyEvent.IsRepeat()))
+    {
+        return FReply::Handled();
+    }
+    return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
+}
+
+void UHouseworkWidgetBase::AddExitHint()
+{
+    UCanvasPanel* Root = Cast<UCanvasPanel>(GetRootWidget());
+    const FKey& Key = GetDefault<UHouseworkSettings>()->ExitKey;
+    if (!Root || !Key.IsValid())
+    {
+        return;
+    }
+    if (!bCookingMode && !bDishwashingMode && !GetWidgetFromName(TEXT("WashingMachineCircle"))
+        && !GetWidgetFromName(TEXT("WBP_Valve")))
+    {
+        return;
+    }
+
+    SetIsFocusable(true);
+    if (APlayerController* Player = GetOwningPlayer())
+    {
+        SetUserFocus(Player);
+    }
+    UTextBlock* Hint = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("HouseworkExitHint"));
+    Hint->SetText(FText::Format(NSLOCTEXT("Housework", "ExitHint", "[{0}] 그만하기"), Key.GetDisplayName(true)));
+    Hint->SetVisibility(ESlateVisibility::HitTestInvisible);
+    FSlateFontInfo Font = Hint->GetFont();
+    Font.Size = 22;
+    Hint->SetFont(Font);
+    Hint->SetShadowOffset(FVector2D(1.0, 1.0));
+    Hint->SetShadowColorAndOpacity(FLinearColor::Black);
+
+    UCanvasPanelSlot* HintSlot = Root->AddChildToCanvas(Hint);
+    HintSlot->SetAnchors(FAnchors(1.0f, 0.0f));
+    HintSlot->SetAlignment(FVector2D(1.0, 0.0));
+    HintSlot->SetPosition(FVector2D(-32.0, 24.0));
+    HintSlot->SetAutoSize(true);
+    HintSlot->SetZOrder(100);
 }
 
 void UHouseworkWidgetBase::RegisterWithOwningHousework()
@@ -160,6 +240,10 @@ bool UHouseworkWidgetBase::BroadcastBlueprintDelegate(const FName DelegateName)
 
 void UHouseworkWidgetBase::NotifyHouseworkCompleted()
 {
+    if (bExitRequested)
+    {
+        return;
+    }
     if (BroadcastBlueprintDelegate(TEXT("OnHouseworkCompleted")))
     {
         return;
@@ -192,7 +276,14 @@ void UHouseworkWidgetBase::NotifyHouseworkCancelled()
     const bool bHandledByBlueprint = BroadcastBlueprintDelegate(TEXT("OnHouseworkCancelled"));
     if (Owner)
     {
-        Owner->CancelHousework();
+        if (ADrunkenPlayerController* Controller = GetOwningPlayer<ADrunkenPlayerController>())
+        {
+            Controller->ServerCancelActiveHousework(Owner);
+        }
+        else
+        {
+            Owner->CancelHousework();
+        }
     }
     else if (!bHandledByBlueprint)
     {
@@ -210,6 +301,33 @@ void UHouseworkWidgetBase::InitializeCooking()
     }
 
     bCookingMode = true;
+    if (UCanvasPanelSlot* RecipeSlot = Cast<UCanvasPanelSlot>(RecipeBox->Slot))
+    {
+        FAnchorData Layout = RecipeSlot->GetLayout();
+        Layout.Anchors.Minimum.X = 0.5f;
+        Layout.Anchors.Maximum.X = 0.5f;
+        Layout.Alignment.X = 0.5;
+        Layout.Offsets.Left = 0.0f;
+        Layout.Offsets.Right = 0.0f;
+        RecipeSlot->SetLayout(Layout);
+        RecipeSlot->SetAutoSize(true);
+    }
+
+    if (UTextBlock* Result = Cast<UTextBlock>(GetWidgetFromName(TEXT("TextBlock_Result"))))
+    {
+        if (UCanvasPanel* Root = Cast<UCanvasPanel>(GetRootWidget()))
+        {
+            Result->RemoveFromParent();
+            UCanvasPanelSlot* StatusSlot = Root->AddChildToCanvas(Result);
+            StatusSlot->SetAnchors(FAnchors(0.5f, 0.5f));
+            StatusSlot->SetAlignment(FVector2D(0.5, 0.5));
+            StatusSlot->SetPosition(FVector2D::ZeroVector);
+            StatusSlot->SetAutoSize(true);
+            StatusSlot->SetZOrder(10);
+            Result->SetJustification(ETextJustify::Center);
+        }
+    }
+
     IngredientWidgetClass = LoadClass<UHouseworkIngredientWidget>(
         nullptr, TEXT("/Game/HouseWork/Cooking/WBP_Ingredient.WBP_Ingredient_C"));
     if (!IngredientWidgetClass)
@@ -261,10 +379,13 @@ UHouseworkIngredientWidget* UHouseworkWidgetBase::MakeIngredientWidget(
         return nullptr;
     }
     Widget->SetIngredient(Ingredient);
-    Widget->SetIsEnabled(bSelectable);
     if (bSelectable)
     {
         Widget->OnIngredientSelectedNative.AddUObject(this, &UHouseworkWidgetBase::HandleIngredientSelected);
+    }
+    else
+    {
+        Widget->SetVisibility(ESlateVisibility::HitTestInvisible);
     }
     return Widget;
 }
@@ -289,6 +410,11 @@ void UHouseworkWidgetBase::StartCookingRound()
     const int32 RecipeLength = FMath::Clamp(
         HouseworkWidgetNative::ReadInt(this, TEXT("RecipeLength"), 4), 1, CookingRecipe.Num());
     CookingRecipe.SetNum(RecipeLength);
+    ShowCookingRecipe();
+}
+
+void UHouseworkWidgetBase::ShowCookingRecipe()
+{
     CookingPlayerSequence.Reset();
     CookingInputIndex = 0;
     bCookingCanSelect = false;
@@ -299,7 +425,6 @@ void UHouseworkWidgetBase::StartCookingRound()
     if (UHorizontalBox* RecipeBox = Cast<UHorizontalBox>(GetWidgetFromName(TEXT("HorizontalBox_recipe"))))
     {
         RecipeBox->ClearChildren();
-        RecipeBox->SetVisibility(ESlateVisibility::Visible);
         for (const uint8 Ingredient : CookingRecipe)
         {
             if (UHouseworkIngredientWidget* Widget = MakeIngredientWidget(Ingredient, false))
@@ -312,11 +437,7 @@ void UHouseworkWidgetBase::StartCookingRound()
     {
         PlayerBox->ClearChildren();
     }
-    if (UCanvasPanel* Selection = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("CanvasPanel_Selection"))))
-    {
-        Selection->SetVisibility(ESlateVisibility::Collapsed);
-        Selection->SetIsEnabled(false);
-    }
+    SetCookingPanelsVisible(true, false);
     if (UTextBlock* Result = Cast<UTextBlock>(GetWidgetFromName(TEXT("TextBlock_Result"))))
     {
         Result->SetVisibility(ESlateVisibility::Collapsed);
@@ -333,17 +454,38 @@ void UHouseworkWidgetBase::StartCookingRound()
 
 void UHouseworkWidgetBase::BeginCookingSelection()
 {
-    if (UHorizontalBox* RecipeBox = Cast<UHorizontalBox>(GetWidgetFromName(TEXT("HorizontalBox_recipe"))))
-    {
-        RecipeBox->SetVisibility(ESlateVisibility::Collapsed);
-    }
-    if (UCanvasPanel* Selection = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("CanvasPanel_Selection"))))
-    {
-        Selection->SetVisibility(ESlateVisibility::Visible);
-        Selection->SetIsEnabled(true);
-    }
+    SetCookingPanelsVisible(false, true);
     bCookingCanSelect = true;
     HouseworkWidgetNative::WriteBool(this, TEXT("bCanSelect"), true);
+}
+
+void UHouseworkWidgetBase::SetCookingPanelsVisible(const bool bRecipeVisible, const bool bSelectionVisible)
+{
+    for (const FName Name : {FName(TEXT("CanvasPanel_Recipe")), FName(TEXT("HorizontalBox_recipe")),
+        FName(TEXT("TextBlock_recipeGuide"))})
+    {
+        if (UWidget* Widget = GetWidgetFromName(Name))
+        {
+            Widget->SetVisibility(bRecipeVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+        }
+    }
+    if (UWidget* Selection = GetWidgetFromName(TEXT("CanvasPanel_Selection")))
+    {
+        Selection->SetVisibility(bSelectionVisible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+        Selection->SetIsEnabled(bSelectionVisible);
+    }
+}
+
+void UHouseworkWidgetBase::ShowCookingFeedback(const FText& Message)
+{
+    bCookingCanSelect = false;
+    HouseworkWidgetNative::WriteBool(this, TEXT("bCanSelect"), false);
+    SetCookingPanelsVisible(false, false);
+    if (UTextBlock* Result = Cast<UTextBlock>(GetWidgetFromName(TEXT("TextBlock_Result"))))
+    {
+        Result->SetText(Message);
+        Result->SetVisibility(ESlateVisibility::HitTestInvisible);
+    }
 }
 
 void UHouseworkWidgetBase::HandleIngredientSelected(const uint8 Ingredient)
@@ -353,25 +495,13 @@ void UHouseworkWidgetBase::HandleIngredientSelected(const uint8 Ingredient)
         return;
     }
 
-    UTextBlock* Result = Cast<UTextBlock>(GetWidgetFromName(TEXT("TextBlock_Result")));
-    UCanvasPanel* Selection = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("CanvasPanel_Selection")));
     if (Ingredient != CookingRecipe[CookingInputIndex])
     {
-        bCookingCanSelect = false;
-        HouseworkWidgetNative::WriteBool(this, TEXT("bCanSelect"), false);
-        if (Selection)
-        {
-            Selection->SetIsEnabled(false);
-        }
-        if (Result)
-        {
-            Result->SetText(FText::FromString(TEXT("틀렸습니다. 다시 선택하세요.")));
-            Result->SetVisibility(ESlateVisibility::Visible);
-        }
+        ShowCookingFeedback(NSLOCTEXT("Housework", "CookingRetry", "순서가 틀렸어요. 재료를 다시 보여드릴게요."));
         if (UWorld* World = GetWorld())
         {
             World->GetTimerManager().SetTimer(
-                CookingFeedbackTimer, this, &UHouseworkWidgetBase::ResetCookingAfterFailure, 1.0f, false);
+                CookingFeedbackTimer, this, &UHouseworkWidgetBase::ShowCookingRecipe, 1.5f, false);
         }
         return;
     }
@@ -389,44 +519,13 @@ void UHouseworkWidgetBase::HandleIngredientSelected(const uint8 Ingredient)
 
     if (CookingInputIndex >= CookingRecipe.Num())
     {
-        bCookingCanSelect = false;
         bCookingCompleting = true;
-        HouseworkWidgetNative::WriteBool(this, TEXT("bCanSelect"), false);
-        if (Selection)
-        {
-            Selection->SetIsEnabled(false);
-        }
-        if (Result)
-        {
-            Result->SetText(FText::FromString(TEXT("성공!")));
-            Result->SetVisibility(ESlateVisibility::Visible);
-        }
+        ShowCookingFeedback(NSLOCTEXT("Housework", "CookingSuccess", "성공!"));
         if (UWorld* World = GetWorld())
         {
             World->GetTimerManager().SetTimer(
                 CookingFeedbackTimer, this, &UHouseworkWidgetBase::FinishCookingSuccess, 1.0f, false);
         }
-    }
-}
-
-void UHouseworkWidgetBase::ResetCookingAfterFailure()
-{
-    CookingPlayerSequence.Reset();
-    CookingInputIndex = 0;
-    bCookingCanSelect = true;
-    HouseworkWidgetNative::WriteInt(this, TEXT("CurrentInputIndex"), 0);
-    HouseworkWidgetNative::WriteBool(this, TEXT("bCanSelect"), true);
-    if (UHorizontalBox* PlayerBox = Cast<UHorizontalBox>(GetWidgetFromName(TEXT("HorizontalBox_PlayerSelction"))))
-    {
-        PlayerBox->ClearChildren();
-    }
-    if (UCanvasPanel* Selection = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("CanvasPanel_Selection"))))
-    {
-        Selection->SetIsEnabled(true);
-    }
-    if (UTextBlock* Result = Cast<UTextBlock>(GetWidgetFromName(TEXT("TextBlock_Result"))))
-    {
-        Result->SetVisibility(ESlateVisibility::Collapsed);
     }
 }
 
@@ -443,6 +542,7 @@ void UHouseworkWidgetBase::InitializeDishwashing()
     {
         if (UHouseworkDishImageWidget* Dish = Cast<UHouseworkDishImageWidget>(Widget))
         {
+            Dish->SetDirtPattern(DishWidgets.Num());
             DishWidgets.Add(Dish);
             Dish->OnDishClearedNative.AddUObject(this, &UHouseworkWidgetBase::HandleDishCleared);
         }
@@ -455,6 +555,15 @@ void UHouseworkWidgetBase::InitializeDishwashing()
     if (UWidget* Scrubber = GetWidgetFromName(TEXT("Scrubber")))
     {
         Scrubber->SetVisibility(ESlateVisibility::HitTestInvisible);
+        if (UCanvasPanelSlot* ScrubberSlot = Cast<UCanvasPanelSlot>(Scrubber->Slot))
+        {
+            ScrubberSlot->SetAlignment(FVector2D(0.5, 0.5));
+            ScrubberSlot->SetZOrder(90);
+        }
+    }
+    if (UTextBlock* Guide = Cast<UTextBlock>(GetWidgetFromName(TEXT("TextBlock_33"))))
+    {
+        Guide->SetText(NSLOCTEXT("Housework", "DishwashingGuide", "왼쪽 버튼을 누른 채 수세미로 얼룩을 문지르세요."));
     }
     CompletedDishCount = 0;
     HouseworkWidgetNative::WriteInt(this, TEXT("CompletedDishCount"), 0);
@@ -464,6 +573,11 @@ void UHouseworkWidgetBase::InitializeDishwashing()
 void UHouseworkWidgetBase::SetAllDishesScrubbing(const bool bScrubbing)
 {
     bDishwashingScrubbing = bScrubbing;
+    if (UWidget* Scrubber = GetWidgetFromName(TEXT("Scrubber")))
+    {
+        const double Scale = bScrubbing ? 0.88 : 1.0;
+        Scrubber->SetRenderScale(FVector2D(Scale, Scale));
+    }
     for (const TWeakObjectPtr<UHouseworkDishImageWidget>& Dish : DishWidgets)
     {
         if (Dish.IsValid())
@@ -493,10 +607,10 @@ void UHouseworkWidgetBase::HandleDishCleared(UHouseworkDishImageWidget* Dish)
     {
         bDishwashingCompleted = true;
         SetAllDishesScrubbing(false);
-        // Finish on the owning world tick after Slate delivers the final stroke.
         if (UWorld* World = GetWorld())
         {
-            World->GetTimerManager().SetTimerForNextTick(this, &UHouseworkWidgetBase::NotifyHouseworkCompleted);
+            World->GetTimerManager().SetTimer(
+                DishCompletionTimer, this, &UHouseworkWidgetBase::NotifyHouseworkCompleted, 0.35f, false);
         }
     }
 }
@@ -552,7 +666,15 @@ void UHouseworkWidgetBase::InitializeLaundry()
     for (int32 Index = 1; Index <= 8; ++Index)
     {
         const FName WidgetName(*FString::Printf(TEXT("WBP_Cloth%d"), Index));
-        if (UHouseworkClothWidget* Cloth = Cast<UHouseworkClothWidget>(GetWidgetFromName(WidgetName)))
+        UUserWidget* ClothWidget = Cast<UUserWidget>(GetWidgetFromName(WidgetName));
+        if (ClothWidget && LaundryClothTextures.IsValidIndex(Index - 1) && LaundryClothTextures[Index - 1])
+        {
+            if (UImage* ClothImage = Cast<UImage>(ClothWidget->GetWidgetFromName(TEXT("Image_cloth"))))
+            {
+                ClothImage->SetBrushFromTexture(LaundryClothTextures[Index - 1]);
+            }
+        }
+        if (UHouseworkClothWidget* Cloth = Cast<UHouseworkClothWidget>(ClothWidget))
         {
             ClothWidgets.Add(Cloth);
             Cloth->SetLaundryOwner(this);

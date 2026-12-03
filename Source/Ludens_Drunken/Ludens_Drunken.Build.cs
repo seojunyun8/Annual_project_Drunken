@@ -8,7 +8,7 @@ public class Ludens_Drunken : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore" });
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "DeveloperSettings" });
 
 		PrivateDependencyModuleNames.Add("Niagara");
 		PrivateDependencyModuleNames.Add("MoviePlayer");

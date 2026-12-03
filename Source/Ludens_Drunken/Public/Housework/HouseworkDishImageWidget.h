@@ -2,10 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Styling/SlateBrush.h"
 #include "HouseworkDishImageWidget.generated.h"
 
-class UMaterialInstanceDynamic;
-class UTextureRenderTarget2D;
+class UTexture2D;
 class UHouseworkDishImageWidget;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FHouseworkDishClearedNative, UHouseworkDishImageWidget*);
@@ -23,6 +23,7 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Housework|Dishwashing")
     void DrawBrushAtPosition(FVector2D BrushUV);
 
+    void SetDirtPattern(int32 DishIndex);
     void ScrubAtScreenPosition(const FVector2D& ScreenPosition);
     bool IsDishCleared() const { return bNativeDishCleared; }
 
@@ -30,38 +31,26 @@ public:
 
 protected:
     virtual void NativeConstruct() override;
+    virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry,
+        const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements,
+        int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 
 private:
-    void InitializeCleanGrid();
-    void MarkCleanedCells(const FVector2D& BrushUV);
+    struct FDirtSpot
+    {
+        FVector2D Center;
+        FVector2D Radius;
+        double Remaining = 1.0;
+    };
+
+    void UpdateDishProgress();
 
     bool bNativeScrubbing = false;
     bool bNativeDishCleared = false;
-    int32 GridSize = 32;
-    int32 ValidCellCount = 0;
-    int32 CleanedCellCount = 0;
-    double BrushSize = 0.06;
-    double ClearThreshold = 0.70;
-    double DishRadiusUV = 0.48;
     TOptional<FVector2D> PreviousBrushUV;
-    TArray<bool> ValidCells;
-    TArray<bool> CleanedCells;
+    TArray<FDirtSpot> DirtSpots;
 
     UPROPERTY(Transient)
-    TObjectPtr<UTextureRenderTarget2D> NativeRenderTargetA;
-
-    UPROPERTY(Transient)
-    TObjectPtr<UTextureRenderTarget2D> NativeRenderTargetB;
-
-    UPROPERTY(Transient)
-    TObjectPtr<UTextureRenderTarget2D> NativePreviousRenderTarget;
-
-    UPROPERTY(Transient)
-    TObjectPtr<UTextureRenderTarget2D> NativeCurrentRenderTarget;
-
-    UPROPERTY(Transient)
-    TObjectPtr<UMaterialInstanceDynamic> NativeDisplayMaterial;
-
-    UPROPERTY(Transient)
-    TObjectPtr<UMaterialInstanceDynamic> NativeDrawMaterial;
+    TObjectPtr<UTexture2D> DirtTexture;
+    FSlateBrush DirtBrush;
 };
