@@ -67,9 +67,13 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Item Spawner")
 	FItemSpawnedSignature OnItemSpawned;
 
-	/** Class spawned at this group's points. Set once on BP_ItemSpawnPoint. */
+	/** Default item class for this group. Set once on BP_ItemSpawnPoint. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner")
 	TSubclassOf<AActor> SpawnItemClass;
+
+	/** Optional class overrides for the first items in InitialSpawnCount. Locations are still random. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner")
+	TArray<TSubclassOf<AActor>> InitialItemOverrides;
 
 	/** Number of items randomly distributed across the group at game start. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Spawner", meta = (ClampMin = "0"))
@@ -147,10 +151,10 @@ private:
 
 	void InitializeSpawnGroup();
 	void SpawnInitialItems();
-	bool SpawnAtPoint(AItemSpawnPoint* TargetPoint);
-	bool SpawnAtRandomEmptyPoint();
-	void ScheduleRespawn();
-	void HandleRespawnTimerElapsed();
+	bool SpawnAtPoint(AItemSpawnPoint* TargetPoint, TSubclassOf<AActor> ItemClass);
+	bool SpawnAtRandomEmptyPoint(TSubclassOf<AActor> ItemClass);
+	void ScheduleRespawn(TSubclassOf<AActor> ItemClass);
+	void HandleRespawnTimerElapsed(TSubclassOf<AActor> ItemClass);
 	AItemSpawnPoint* ResolveCoordinator();
 	AItemSpawnPoint* FindPointHoldingItem(const AActor* Item) const;
 	UStaticMeshComponent* ResolveSpawnerMesh() const;
