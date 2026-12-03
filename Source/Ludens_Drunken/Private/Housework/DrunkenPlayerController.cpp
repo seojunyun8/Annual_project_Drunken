@@ -12,6 +12,7 @@
 #include "InputCoreTypes.h"
 #include "InputKeyEventArgs.h"
 #include "TimerManager.h"
+#include "TrashCan/TrashCan.h"
 #include "UObject/ConstructorHelpers.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
@@ -56,7 +57,7 @@ void ADrunkenPlayerController::PlayerTick(const float DeltaSeconds)
     ValidateBrewingSession();
     if (IsLocalController())
     {
-        UpdateBrewingInteractionPrompt();
+        UpdateDynamicInteractionPrompt();
         if (!BrewingWidget)
         {
             UpdateHouseworkInteractionPrompt();
@@ -161,31 +162,41 @@ void ADrunkenPlayerController::SetSabotagePromptVisible(const bool bVisible)
     }
 }
 
-void ADrunkenPlayerController::UpdateBrewingInteractionPrompt()
+void ADrunkenPlayerController::UpdateDynamicInteractionPrompt()
 {
     APawn* ControlledPawn = GetPawn();
-    ABrewingStation* Station = Cast<ABrewingStation>(
+    AActor* Target = Cast<AActor>(
         DrunkenSabotage::ReadInteractionProperty(ControlledPawn, TEXT("CurrentInteractActor")));
-    const FText Prompt = IsValid(Station) && !BrewingWidget && !IsLookInputIgnored()
-        ? Station->GetBrewingInteractionText(ControlledPawn) : FText::GetEmpty();
-    if (BrewingInteractionPrompt.EqualTo(Prompt))
+    FText Prompt;
+    if (IsValid(Target) && !BrewingWidget && !IsLookInputIgnored())
+    {
+        if (const ABrewingStation* Station = Cast<ABrewingStation>(Target))
+        {
+            Prompt = Station->GetBrewingInteractionText(ControlledPawn);
+        }
+        else if (const ATrashCan* TrashCan = Cast<ATrashCan>(Target))
+        {
+            Prompt = TrashCan->GetDiscardInteractionText(ControlledPawn);
+        }
+    }
+    if (DynamicInteractionPrompt.EqualTo(Prompt))
     {
         return;
     }
-    BrewingInteractionPrompt = Prompt;
+    DynamicInteractionPrompt = Prompt;
     if (Prompt.IsEmpty())
     {
         return;
     }
 
-    // The character refreshes the HUD when the focused actor changes; table slots share one actor.
+    // The focused actor can stay the same when the table slot or selected item changes.
     UFunction* Show = FindFunction(TEXT("ShowInteractUI"));
     const FObjectPropertyBase* ActorParam = Show ? FindFProperty<FObjectPropertyBase>(Show, TEXT("InteractActor")) : nullptr;
     const FTextProperty* TextParam = Show ? FindFProperty<FTextProperty>(Show, TEXT("InteractionText")) : nullptr;
     if (ActorParam && TextParam)
     {
         FStructOnScope Params(Show);
-        ActorParam->SetObjectPropertyValue_InContainer(Params.GetStructMemory(), Station);
+        ActorParam->SetObjectPropertyValue_InContainer(Params.GetStructMemory(), Target);
         TextParam->SetPropertyValue_InContainer(Params.GetStructMemory(), Prompt);
         ProcessEvent(Show, Params.GetStructMemory());
     }
