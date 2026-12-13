@@ -11,6 +11,7 @@
 #include "Housework/HouseworkWidgetBase.h"
 #include "InputCoreTypes.h"
 #include "InputKeyEventArgs.h"
+#include "Match/MatchCountdown.h"
 #include "TimerManager.h"
 #include "TrashCan/TrashCan.h"
 #include "UObject/ConstructorHelpers.h"
@@ -55,7 +56,7 @@ void ADrunkenPlayerController::PlayerTick(const float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
     ValidateBrewingSession();
-    if (IsLocalController())
+    if (IsLocalController() && !UMatchCountdownWorldSubsystem::IsPreparing(GetWorld()))
     {
         UpdateDynamicInteractionPrompt();
         if (!BrewingWidget)
@@ -68,6 +69,10 @@ void ADrunkenPlayerController::PlayerTick(const float DeltaSeconds)
 
 bool ADrunkenPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
+    if (UMatchCountdownWorldSubsystem::HandlePreparationInput(*this, Params))
+    {
+        return true;
+    }
     if (IsLocalController() && (Params.Event == IE_Pressed || Params.Event == IE_Repeat))
     {
         UHouseworkWidgetBase* HouseworkWidget = Cast<UHouseworkWidgetBase>(
@@ -387,6 +392,10 @@ bool ADrunkenPlayerController::IsServerSabotageRequestValid(
 void ADrunkenPlayerController::ServerSabotageHousework_Implementation(
     AHouseworkNativeBase* Target, const FVector_NetQuantize HitLocation)
 {
+    if (UMatchCountdownWorldSubsystem::IsPreparing(GetWorld()))
+    {
+        return;
+    }
     APawn* RequestingPawn = GetPawn();
     if (!IsServerSabotageRequestValid(Target, RequestingPawn, HitLocation))
     {

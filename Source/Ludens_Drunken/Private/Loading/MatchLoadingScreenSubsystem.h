@@ -7,6 +7,7 @@
 struct FWorldContext;
 struct FMatchIntroSkipDisplay;
 class AGameModeBase;
+class AMatchIntroParticipant;
 class APlayerController;
 class IInputProcessor;
 class SWidget;
@@ -20,6 +21,8 @@ class UMatchLoadingScreenSubsystem : public UGameInstanceSubsystem
 public:
     virtual void Initialize(FSubsystemCollectionBase& Collection) override;
     virtual void Deinitialize() override;
+    bool CanShowRoleGuide() const;
+    void ReportFinishedIntro(AMatchIntroParticipant& Participant);
 
 private:
     void PrepareMatchLoadingScreen(const FWorldContext& WorldContext, const FString& DestinationMap);

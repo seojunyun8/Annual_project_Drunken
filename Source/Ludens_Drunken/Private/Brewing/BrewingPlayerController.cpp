@@ -2,10 +2,12 @@
 
 #include "Brewing/BrewingStation.h"
 #include "BrewingWidget.h"
+#include "Match/MatchCountdown.h"
 
 void ADrunkenPlayerController::OpenBrewingStation(ABrewingStation& Station)
 {
-    if (!HasAuthority() || bBrewingMatchEnded || ActiveBrewingStation.IsValid())
+    if (!HasAuthority() || bBrewingMatchEnded || ActiveBrewingStation.IsValid()
+        || UMatchCountdownWorldSubsystem::IsPreparing(GetWorld()))
     {
         return;
     }
