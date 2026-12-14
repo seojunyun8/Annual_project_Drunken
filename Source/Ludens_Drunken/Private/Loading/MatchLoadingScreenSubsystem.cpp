@@ -117,9 +117,21 @@ void UMatchLoadingScreenSubsystem::RegisterIntroParticipant(AGameModeBase* GameM
         return;
     }
 
-    FActorSpawnParameters SpawnParams;
-    SpawnParams.Owner = Player;
-    World->SpawnActor<AMatchIntroParticipant>(SpawnParams);
+    AMatchIntroParticipant::FindOrCreateFor(*Player);
+}
+
+bool UMatchLoadingScreenSubsystem::CanShowRoleGuide() const
+{
+    return !bHasIntroMovie || !IsIntroPlaying(GetMoviePlayer());
+}
+
+void UMatchLoadingScreenSubsystem::ReportFinishedIntro(AMatchIntroParticipant& Participant)
+{
+    if (!bLocalResultSent && CanShowRoleGuide())
+    {
+        Participant.ServerFinishIntro(bLocalSkipped);
+        bLocalResultSent = true;
+    }
 }
 
 bool UMatchLoadingScreenSubsystem::TrySkipIntro()
@@ -162,17 +174,17 @@ void UMatchLoadingScreenSubsystem::UpdateIntroDisplay(UWorld* World, ELevelTick,
     APlayerController* LocalPlayer = GetGameInstance()->GetFirstLocalPlayerController(World);
     for (TActorIterator<AMatchIntroParticipant> It(World); It; ++It)
     {
+        if (!IsValid(It->GetOwner()))
+        {
+            continue;
+        }
         EMatchIntroResult Result = It->GetResult();
         if (LocalPlayer && It->GetOwner() == LocalPlayer)
         {
             bHasLocalParticipant = true;
             if (bIntroEnded)
             {
-                if (!bLocalResultSent)
-                {
-                    It->ServerFinishIntro(bLocalSkipped);
-                    bLocalResultSent = true;
-                }
+                ReportFinishedIntro(**It);
                 Result = bLocalSkipped ? EMatchIntroResult::Skipped : EMatchIntroResult::Watched;
             }
         }
