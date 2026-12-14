@@ -65,7 +65,16 @@ UActorComponent* ATrashCan::FindDiscardableItem(AActor* Interactor, FBrewingItem
     {
         return nullptr;
     }
-    return ReadSelectedItem(*Blocker, Item);
+    UActorComponent* Inventory = ReadSelectedItem(*Blocker, Item);
+    if (!Inventory)
+    {
+        return nullptr;
+    }
+
+    static const TSoftClassPtr<AActor> BatClass(FSoftObjectPath(
+        TEXT("/Game/Blueprints/Interactables/Items/BP_Bat.BP_Bat_C")));
+    const UClass* ProtectedClass = BatClass.Get();
+    return ProtectedClass && Item.ItemClass->IsChildOf(ProtectedClass) ? nullptr : Inventory;
 }
 
 bool ATrashCan::CanDiscardItem(AActor* Interactor) const
