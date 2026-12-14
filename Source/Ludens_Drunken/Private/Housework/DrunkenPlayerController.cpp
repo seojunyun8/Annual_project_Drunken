@@ -1,9 +1,12 @@
 #include "Housework/DrunkenPlayerController.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetTree.h"
 #include "Brewing/BrewingStation.h"
 #include "Camera/CameraTypes.h"
 #include "CollisionQueryParams.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/TextBlock.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -11,6 +14,7 @@
 #include "Housework/HouseworkWidgetBase.h"
 #include "InputCoreTypes.h"
 #include "InputKeyEventArgs.h"
+#include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "TrashCan/TrashCan.h"
 #include "UObject/ConstructorHelpers.h"
@@ -42,6 +46,85 @@ ADrunkenPlayerController::ADrunkenPlayerController()
     }
 }
 
+void ADrunkenPlayerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(ADrunkenPlayerController, CompletedHouseworkCount, COND_OwnerOnly);
+}
+
+void ADrunkenPlayerController::AdjustCompletedHouseworkCount(const int32 Delta)
+{
+    if (!HasAuthority())
+    {
+        return;
+    }
+
+    CompletedHouseworkCount = FMath::Max(0, CompletedHouseworkCount + Delta);
+    ForceNetUpdate();
+    OnRep_CompletedHouseworkCount();
+}
+
+void ADrunkenPlayerController::BindHouseworkCountToSpeedWidget()
+{
+    UUserWidget* SpeedWidget = AHouseworkNativeBase::IsBlockerCharacter(GetPawn())
+        ? Cast<UUserWidget>(DrunkenSabotage::ReadInteractionProperty(this, TEXT("BlockerSpeedWidget")))
+        : nullptr;
+    if (SpeedWidget == HouseworkCountSpeedWidget.Get())
+    {
+        return;
+    }
+
+    if (UTextBlock* PreviousText = HouseworkCountText.Get())
+    {
+        PreviousText->SetVisibility(ESlateVisibility::Collapsed);
+    }
+
+    HouseworkCountSpeedWidget = SpeedWidget;
+    HouseworkCountText.Reset();
+    if (!SpeedWidget || !SpeedWidget->WidgetTree)
+    {
+        return;
+    }
+
+    static const FName CountTextName(TEXT("TXT_HouseworkCompleted"));
+    UTextBlock* CountText = Cast<UTextBlock>(SpeedWidget->GetWidgetFromName(CountTextName));
+    if (!CountText)
+    {
+        const UTextBlock* SpeedText = Cast<UTextBlock>(SpeedWidget->GetWidgetFromName(TEXT("TXT_Speed")));
+        UOverlay* SpeedOverlay = SpeedText ? Cast<UOverlay>(SpeedText->GetParent()) : nullptr;
+        if (!SpeedOverlay)
+        {
+            return;
+        }
+
+        CountText = SpeedWidget->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), CountTextName);
+        FSlateFontInfo CountFont = SpeedText->GetFont();
+        CountFont.Size = 14.0f;
+        CountText->SetFont(CountFont);
+        CountText->SetColorAndOpacity(SpeedText->GetColorAndOpacity());
+
+        UOverlaySlot* CountSlot = SpeedOverlay->AddChildToOverlay(CountText);
+        CountSlot->SetHorizontalAlignment(HAlign_Left);
+        CountSlot->SetVerticalAlignment(VAlign_Top);
+        const FVector2D SpeedTextOffset = SpeedText->GetRenderTransform().Translation;
+        CountSlot->SetPadding(FMargin(SpeedTextOffset.X, SpeedTextOffset.Y + 20.0f, 0.0f, 0.0f));
+    }
+
+    HouseworkCountText = CountText;
+    OnRep_CompletedHouseworkCount();
+    CountText->SetVisibility(ESlateVisibility::HitTestInvisible);
+}
+
+void ADrunkenPlayerController::OnRep_CompletedHouseworkCount()
+{
+    if (UTextBlock* CountText = HouseworkCountText.Get())
+    {
+        CountText->SetText(FText::Format(
+            NSLOCTEXT("Housework", "CompletedHouseworkCount", "{0}개 완료"),
+            FText::AsNumber(CompletedHouseworkCount)));
+    }
+}
+
 void ADrunkenPlayerController::BeginPlay()
 {
     Super::BeginPlay();
@@ -57,6 +140,7 @@ void ADrunkenPlayerController::PlayerTick(const float DeltaSeconds)
     ValidateBrewingSession();
     if (IsLocalController())
     {
+        BindHouseworkCountToSpeedWidget();
         UpdateDynamicInteractionPrompt();
         if (!BrewingWidget)
         {

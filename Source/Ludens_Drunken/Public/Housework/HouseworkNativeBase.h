@@ -42,6 +42,7 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Housework")
     void EndHouseworkSession();
 
+    static bool IsBlockerCharacter(const AActor* Actor);
     static bool IsDrinkerCharacter(const AActor* Actor);
 
     UFUNCTION(BlueprintPure, Category = "Housework")
