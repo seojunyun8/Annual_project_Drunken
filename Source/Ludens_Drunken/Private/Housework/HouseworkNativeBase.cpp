@@ -9,6 +9,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Housework/DrunkenPlayerController.h"
 #include "Housework/HouseworkWidgetBase.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/TopLevelAssetPath.h"
@@ -155,6 +156,11 @@ void AHouseworkNativeBase::BeginPlay()
     }
 }
 
+bool AHouseworkNativeBase::IsBlockerCharacter(const AActor* Actor)
+{
+    return HouseworkNative::IsCharacterOfClass(Actor, HouseworkNative::BlockerClassPath);
+}
+
 bool AHouseworkNativeBase::IsDrinkerCharacter(const AActor* Actor)
 {
     return HouseworkNative::IsCharacterOfClass(Actor, HouseworkNative::DrinkerClassPath);
@@ -162,7 +168,7 @@ bool AHouseworkNativeBase::IsDrinkerCharacter(const AActor* Actor)
 
 bool AHouseworkNativeBase::CanHouseworkInteract(AActor* Interactor) const
 {
-    return HouseworkNative::IsCharacterOfClass(Interactor, HouseworkNative::BlockerClassPath)
+    return IsBlockerCharacter(Interactor)
         && !HouseworkNative::GetBool(this, TEXT("Completed"))
         && !HouseworkNative::GetBool(this, TEXT("InProgress"));
 }
@@ -373,10 +379,14 @@ void AHouseworkNativeBase::CompleteHousework()
     }
     APawn* Pawn = Cast<APawn>(Interacter);
     APlayerController* Controller = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
-    if (Controller && HouseworkNative::IsCharacterOfClass(Pawn, HouseworkNative::BlockerClassPath))
+    if (Controller && IsBlockerCharacter(Pawn))
     {
         HouseworkNative::SetObject(this, TEXT("RewardedBlockerController"), Controller);
         ApplySpeedDelta(Controller, 60.0);
+        if (ADrunkenPlayerController* DrunkenController = Cast<ADrunkenPlayerController>(Controller))
+        {
+            DrunkenController->AdjustCompletedHouseworkCount(1);
+        }
     }
 
     ForceNetUpdate();
@@ -473,6 +483,10 @@ bool AHouseworkNativeBase::TrySabotageHousework(AActor* Saboteur)
     if (IsValid(RewardedController))
     {
         ApplySpeedDelta(RewardedController, -60.0);
+        if (ADrunkenPlayerController* DrunkenController = Cast<ADrunkenPlayerController>(RewardedController))
+        {
+            DrunkenController->AdjustCompletedHouseworkCount(-1);
+        }
     }
     HouseworkNative::SetObject(this, TEXT("RewardedBlockerController"), nullptr);
     ForceNetUpdate();

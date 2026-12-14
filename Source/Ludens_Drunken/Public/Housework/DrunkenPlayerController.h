@@ -27,6 +27,10 @@ class LUDENS_DRUNKEN_API ADrunkenPlayerController : public APlayerController
 public:
     ADrunkenPlayerController();
 
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+    void AdjustCompletedHouseworkCount(int32 Delta);
+
     UFUNCTION(Server, Reliable)
     void ServerCancelActiveHousework(AHouseworkNativeBase* Housework);
 
@@ -50,6 +54,17 @@ protected:
     virtual void FlushPressedKeys() override;
 
 private:
+    void BindHouseworkCountToSpeedWidget();
+
+    UFUNCTION()
+    void OnRep_CompletedHouseworkCount();
+
+    UPROPERTY(ReplicatedUsing = OnRep_CompletedHouseworkCount)
+    int32 CompletedHouseworkCount = 0;
+
+    TWeakObjectPtr<UUserWidget> HouseworkCountSpeedWidget;
+    TWeakObjectPtr<UTextBlock> HouseworkCountText;
+
     UFUNCTION(Server, Reliable)
     void ServerBrewingAction(int32 Session, EBrewingAction Action, int32 Slot, FName Id, TSubclassOf<AActor> ItemClass);
 
