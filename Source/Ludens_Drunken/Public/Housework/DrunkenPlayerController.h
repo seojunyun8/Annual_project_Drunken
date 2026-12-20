@@ -11,6 +11,7 @@ class ABrewingStation;
 class UBrewingWidget;
 class UTextBlock;
 class UUserWidget;
+class APlayerState;
 
 /**
  * Native owner for the Drinker sabotage input and server RPC.
@@ -58,6 +59,8 @@ private:
 
     void ValidateBrewingSession();
     void UpdateDynamicInteractionPrompt();
+    void UpdateDrunkGaugeHUD(float DeltaSeconds);
+    APlayerState* FindDrinkerGaugePlayerState();
     void RemoveBrewingWidget(bool bRestoreInput);
 
     UPROPERTY(EditDefaultsOnly, Category = "Brewing")
@@ -68,6 +71,8 @@ private:
 
     TWeakObjectPtr<ABrewingStation> ActiveBrewingStation;
     FText DynamicInteractionPrompt;
+    TWeakObjectPtr<APlayerState> DrinkerGaugePlayerState;
+    float DrunkGaugeHUDUpdateTime = 0.0f;
     int32 BrewingSession = 0;
     int32 LastClosedBrewingSession = 0;
     bool bPreviousBrewingMouseCursor = false;
