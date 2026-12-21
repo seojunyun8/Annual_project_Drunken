@@ -2,14 +2,18 @@
 
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Brewing/BrewingStation.h"
 #include "Camera/CameraTypes.h"
 #include "CollisionQueryParams.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/TextBlock.h"
+#include "Components/ProgressBar.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
 #include "Housework/HouseworkNativeBase.h"
 #include "Housework/HouseworkWidgetBase.h"
 #include "InputCoreTypes.h"
@@ -139,6 +143,10 @@ void ADrunkenPlayerController::PlayerTick(const float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
     ValidateBrewingSession();
+    if (IsLocalController())
+    {
+        UpdateDrunkGaugeHUD(DeltaSeconds);
+    }
     if (IsLocalController() && !UMatchCountdownWorldSubsystem::IsPreparing(GetWorld()))
     {
         BindHouseworkCountToSpeedWidget();
@@ -147,6 +155,72 @@ void ADrunkenPlayerController::PlayerTick(const float DeltaSeconds)
         {
             UpdateHouseworkInteractionPrompt();
             UpdateSabotagePrompt();
+        }
+    }
+}
+
+APlayerState* ADrunkenPlayerController::FindDrinkerGaugePlayerState()
+{
+    if (APlayerState* Cached = DrinkerGaugePlayerState.Get())
+    {
+        return Cached;
+    }
+
+    if (AHouseworkNativeBase::IsDrinkerCharacter(GetPawn()))
+    {
+        DrinkerGaugePlayerState = GetPlayerState<APlayerState>();
+        return DrinkerGaugePlayerState.Get();
+    }
+
+    const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+    if (GameState)
+    {
+        for (APlayerState* State : GameState->PlayerArray)
+        {
+            if (IsValid(State) && AHouseworkNativeBase::IsDrinkerCharacter(State->GetPawn()))
+            {
+                DrinkerGaugePlayerState = State;
+                return State;
+            }
+        }
+    }
+    return nullptr;
+}
+
+void ADrunkenPlayerController::UpdateDrunkGaugeHUD(const float DeltaSeconds)
+{
+    DrunkGaugeHUDUpdateTime -= DeltaSeconds;
+    if (DrunkGaugeHUDUpdateTime > 0.0f)
+    {
+        return;
+    }
+    DrunkGaugeHUDUpdateTime = 0.1f;
+
+    const APlayerState* DrinkerState = FindDrinkerGaugePlayerState();
+    const FIntProperty* GaugeProperty = DrinkerState
+        ? FindFProperty<FIntProperty>(DrinkerState->GetClass(), TEXT("DrunkGauge")) : nullptr;
+    if (!GaugeProperty)
+    {
+        return;
+    }
+
+    const float Percent = FMath::Clamp(GaugeProperty->GetPropertyValue_InContainer(DrinkerState) / 100.0f, 0.0f, 1.0f);
+    TArray<UUserWidget*> Widgets;
+    UWidgetBlueprintLibrary::GetAllWidgetsOfClass(this, Widgets, UUserWidget::StaticClass(), true);
+    for (UUserWidget* Widget : Widgets)
+    {
+        if (!IsValid(Widget))
+        {
+            continue;
+        }
+        const FName ClassName = Widget->GetClass()->GetFName();
+        if (ClassName != TEXT("WBP_Drinker_C") && ClassName != TEXT("WBP_Blocker_C"))
+        {
+            continue;
+        }
+        if (UProgressBar* Bar = Cast<UProgressBar>(Widget->GetWidgetFromName(TEXT("ProgressBar_1"))))
+        {
+            Bar->SetPercent(Percent);
         }
     }
 }
